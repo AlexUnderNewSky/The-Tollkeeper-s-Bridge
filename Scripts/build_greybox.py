@@ -587,7 +587,6 @@ def build_forest():
 def build_markers():
     marker("NPC_Marta", -3800, 400, 0)
     marker("NPC_Varga", 600, 0, 0)
-    marker("NPC_Deserter", -3200, -5500, 0)
     marker("Enemy_Guard_1", 300, -200, 0)
     marker("Enemy_Guard_2", 300, 200, 0)
     marker("Enemy_Creature", 1300, -5000, 0, height=250)
@@ -599,8 +598,6 @@ def build_markers():
             ("Note_1_Ledge", -1400, -2900, LEDGE_Z, (40, 30, 10)),   # записки рудокопов
             ("Note_2_Works", -1200, -4600, 0, (40, 30, 10)),
             ("Note_3_Gallery", 0, -4550, 0, (40, 30, 10)),
-            ("Use_LedgerStash", 1350, -4250, 0, (60, 60, 40)),    # диалог
-            ("Use_WaterBarrel", 2600, 300, 0, (90, 90, 120)),         # яд
             ("Use_GuardCampfire", 100, 220, 0, (80, 80, 30))):        # разведка
         box(label, "Markers", (x - size[0] / 2, x + size[0] / 2),
             (y - size[1] / 2, y + size[1] / 2), (z, z + size[2]), solid=False)
