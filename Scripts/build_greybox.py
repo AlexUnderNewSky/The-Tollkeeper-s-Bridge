@@ -16,13 +16,42 @@ TAG = "GB_Script"
 
 BRIDGE_LEN = 4000
 BRIDGE_W = 600
-BANK_SIZE = 3000
+BANK_SIZE = 3000        # глубина берега по X
 RIVER_Z = -700          # дно реки
-TUNNEL_Z = -400         # пол туннеля
-TUNNEL_W = 300
-TUNNEL_H = 300
-CLIFF_Z = 500           # высота скальной тропы
-CLIFF_Y = -1025
+WATER_Z = -250          # поверхность воды
+BANK_Z = -750           # низ берегов
+BANK_MIN, BANK_MAX = -9500, 1500  # ширина берегов; скала вверх по реке, в -Y
+
+# Скала-каменоломня: круглый массив поперёк реки, далеко от моста
+CELL = 100
+MINE_H = 300
+ROCK_X, ROCK_Y = 0, -5000
+ROCK_RX, ROCK_RY = 2800, 1800
+FALL_Y = ROCK_Y + ROCK_RY           # лицевая сторона, отсюда падает водопад
+LEDGE_Z = 1600                      # уступ, с которого пускают вагонетку
+
+# Ходы внутри скалы на уровне земли: (x0, x1, y0, y1), кратно CELL
+ROOMS = {
+    "Adit":     (-2800, -1500, -5200, -4800),  # вход со стороны деревни
+    "Works":    (-1500, -900, -5200, -4400),   # старая выработка
+    "Gallery":  (-900, 900, -4800, -4400),     # затопленная штольня
+    "Grotto":   (-400, 400, -4400, -3600),     # грот за водопадом
+    "Window":   (-100, 100, -3600, -3100),     # проём к воде
+    "Lair":     (900, 1700, -5500, -4400),     # логово существа
+    "Collapse": (1700, 2800, -4800, -4400),    # заваленный выход к наёмникам
+    "Secret_A": (1200, 1600, -6200, -5500),    # тайный ход
+    "Secret_B": (1600, 2400, -6200, -5900),    # его выход в лес
+    "Stash":    (1200, 1500, -4400, -4100),    # тайник с книгой
+    "Camp":     (-2000, -1600, -5600, -5200),  # стоянка Илко
+}
+MOUTHS = ((-2800, -5000), (2750, -4600), (2300, -6050), (0, -3200))
+
+# тропа на уступ и рельсы от уступа до барьера
+# тропа по боку горы на уступ: точки (x, y, z) снизу вверх
+PATH_UP = ((-3300, -1900, 0), (-3150, -3100, 550), (-2500, -3850, 1050),
+           (-2150, -3300, 1300), (-1690, -2900, LEDGE_Z))
+GAP_LEG, GAP = 3, 170   # на этом участке расщелина, которую надо перепрыгнуть
+TRAIL = ((-3400, -700), (-4150, -1600), (-4200, -3400), (-3700, -4900), (-2850, -5000))
 
 HALF = BRIDGE_LEN / 2
 
@@ -103,76 +132,497 @@ def point(label, x, y, floor_z):
 
 
 def build_main():
-    bank_y = (-BANK_SIZE / 2, BANK_SIZE / 2)
-    box("Bridge_Deck", "Bridge", (-HALF, HALF), (-BRIDGE_W / 2, BRIDGE_W / 2), (-50, 0))
-    box("Bank_Village", "Banks", (-HALF - BANK_SIZE, -HALF), bank_y, (RIVER_Z - 50, 0))
-    box("Bank_Far", "Banks", (HALF, HALF + BANK_SIZE), bank_y, (RIVER_Z - 50, 0))
-    box("River_Bed", "Banks", (-HALF, HALF), bank_y, (RIVER_Z - 50, RIVER_Z))
-    for side, y in (("L", -1525), ("R", 1525)):
-        box("River_Wall_" + side, "Banks", (-HALF, HALF), (y - 25, y + 25),
-            (RIVER_Z - 50, RIVER_Z + 200))
-
-
-def build_tunnel():
-    inner = HALF - 300                      # по 300 см на площадки у входов
-    half_w = TUNNEL_W / 2
-    outer = half_w + 30
-    top = TUNNEL_Z + TUNNEL_H
-    box("Tunnel_Floor", "Tunnel", (-inner, inner), (-outer, outer), (RIVER_Z, TUNNEL_Z))
-    box("Tunnel_Wall_L", "Tunnel", (-inner, inner), (-outer, -half_w), (TUNNEL_Z, top))
-    box("Tunnel_Wall_R", "Tunnel", (-inner, inner), (half_w, outer), (TUNNEL_Z, top))
-    box("Tunnel_Roof", "Tunnel", (-inner, inner), (-outer, outer), (top, -50))
-
+    end = HALF + BANK_SIZE
     for name, sign in (("Village", -1), ("Far", 1)):
-        landing_x = sorted((sign * inner, sign * HALF))
-        ramp_x = sign * (HALF - 100)
-        box("Landing_" + name, "Tunnel", landing_x, (-200, 300),
-            (TUNNEL_Z - 30, TUNNEL_Z))
-        ramp("Ramp_Tunnel_" + name, "Tunnel",
-             (ramp_x, 300, TUNNEL_Z), (ramp_x, 1300, 0), 200)
-        box("Landing_Top_" + name, "Tunnel", (ramp_x - 100, ramp_x + 100),
-            (1300, 1500), (-30, 0))
+        box("Bank_" + name, "Banks", sorted((sign * HALF, sign * end)),
+            (BANK_MIN, BANK_MAX), (BANK_Z, 0))
+    box("River_Bed", "Banks", (-HALF, HALF), (BANK_MIN, BANK_MAX), (RIVER_Z - 50, RIVER_Z))
+    for side, y in (("L", BANK_MIN - 25),):
+        box("River_Wall_" + side, "Banks", (-HALF, HALF), (y - 25, y + 25),
+            (RIVER_Z - 50, RIVER_Z + 400))
+
+
+def build_bridge():
+    """Старый каменный мост: тонкий настил, узкие опоры, обвалившиеся перила."""
+    half_w = BRIDGE_W / 2
+    box("Bridge_Deck", "Bridge", (-HALF, HALF), (-half_w, half_w), (-50, 0))
+    for i, x in enumerate((-1000, 0, 1000), 1):
+        box("Pier_%d" % i, "Bridge", (x - 75, x + 75), (-half_w, half_w), (RIVER_Z, -50))
+    for side, y in (("L", (-half_w, -half_w + 30)), ("R", (half_w - 30, half_w))):
+        for i, x in enumerate(((-2000, -1200), (-900, 200), (500, 2000)), 1):
+            box("Parapet_%s%d" % (side, i), "Bridge", x, y, (0, 90))
 
     # выбраться из реки обратно к деревне
-    ramp("Ramp_River", "Tunnel", (-HALF + 100, -1200, RIVER_Z),
-         (-HALF + 100, -200, TUNNEL_Z), 200)
+    x = -HALF + 100
+    ramp("Ramp_River", "Banks", (x, 1500, RIVER_Z), (x, 500, 0), 200)
+    box("Ramp_River_Top", "Banks", (-HALF, -HALF + 200), (420, 500), (-30, 0))
 
-    for i, x in enumerate((-1100, 0, 1100), 1):
+
+def water_material():
+    path = "/Game/Greybox/M_Water_Greybox"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        "M_Water_Greybox", "/Game/Greybox", unreal.Material,
+        unreal.MaterialFactoryNew())
+    color = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionConstant3Vector, -300, 0)
+    color.set_editor_property("constant", unreal.LinearColor(0.03, 0.12, 0.1, 1))
+    unreal.MaterialEditingLibrary.connect_material_property(
+        color, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    unreal.MaterialEditingLibrary.recompile_material(material)
+    unreal.EditorAssetLibrary.save_asset(path)
+    return material
+
+
+def build_water():
+    water = box("River_Water", "Banks", (-HALF, HALF), (ROCK_Y, BANK_MAX),
+                (WATER_Z - 5, WATER_Z), solid=False)
+    water.static_mesh_component.set_material(0, water_material())
+
+
+def rock_radius(x, y):
+    """0 в центре скалы, 1 на её краю."""
+    return math.hypot((x - ROCK_X) / ROCK_RX, (y - ROCK_Y) / ROCK_RY)
+
+
+def room_cells():
+    cells = set()
+    for x0, x1, y0, y1 in ROOMS.values():
+        for x in range(x0, x1, CELL):
+            for y in range(y0, y1, CELL):
+                cells.add((x, y))
+    return cells
+
+
+def rock_heights():
+    """Высота скалы в каждой клетке: ступени от края к вершине."""
+    heights = {}
+    for x in range(ROCK_X - ROCK_RX, ROCK_X + ROCK_RX, CELL):
+        for y in range(ROCK_Y - ROCK_RY, ROCK_Y + ROCK_RY, CELL):
+            r = rock_radius(x + CELL / 2, y + CELL / 2)
+            if r > 1:
+                continue
+            bump = ((x // 500) * 7 + (y // 400) * 13) % 3 * 90
+            step = 1900 if r < 0.45 else 1450 if r < 0.7 else 1000 if r < 0.88 else 600
+            # расщелина, из которой выходит водопад
+            if abs(x + CELL / 2) < 400 and y > FALL_Y - 700:
+                step, bump = 800, 0
+            heights[(x, y)] = step + bump
+    add_flank(heights)
+    return heights
+
+
+def add_flank(heights):
+    """Бок горы под тропой: под самой тропой ровно, дальше склон сходит на нет."""
+    for x in range(-4100, -1100, CELL):
+        for y in range(-4600, -1800, CELL):
+            cx, cy = x + CELL / 2, y + CELL / 2
+            under, slope = [], 0
+            for a, b in zip(PATH_UP, PATH_UP[1:]):
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                t = max(0, min(1, ((cx - a[0]) * dx + (cy - a[1]) * dy) / (dx * dx + dy * dy)))
+                d = math.hypot(cx - a[0] - t * dx, cy - a[1] - t * dy)
+                z = a[2] + (b[2] - a[2]) * t - 90
+                if d < 220:
+                    under.append(z)
+                elif d < 650:
+                    slope = max(slope, z * (1 - (d - 220) / 430))
+            height = min(under) if under else slope
+            height = int(height // 50) * 50
+            if under and (x, y) in heights:
+                heights[(x, y)] = max(height, 0)     # тропа врезана в массив
+            elif height > max(60, heights.get((x, y), 0)):
+                heights[(x, y)] = height
+
+
+def merge_cells(cells):
+    """Склеивает клетки в крупные прямоугольники (x0, x1, y0, y1)."""
+    left, rects = set(cells), []
+    while left:
+        x0, y0 = min(left)
+        y1 = y0
+        while (x0, y1) in left:
+            y1 += CELL
+        x1 = x0
+        while all((x1, y) in left for y in range(y0, y1, CELL)):
+            left -= {(x1, y) for y in range(y0, y1, CELL)}
+            x1 += CELL
+        rects.append((x0, x1, y0, y1))
+    return rects
+
+
+def segment_distance(x, y, a, b):
+    ax, ay, bx, by = a[0], a[1], b[0], b[1]
+    dx, dy = bx - ax, by - ay
+    t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(x - ax - t * dx, y - ay - t * dy)
+
+
+def near_line(x, y, points, limit):
+    return any(segment_distance(x, y, a, b) < limit for a, b in zip(points, points[1:]))
+
+
+def build_massif():
+    heights, rooms = rock_heights(), room_cells()
+    layers = {}
+    for cell, height in heights.items():
+        bottom = MINE_H if cell in rooms else 0      # над ходами только потолок
+        layers.setdefault((bottom, height), set()).add(cell)
+    index = 0
+    for (bottom, height), cells in sorted(layers.items()):
+        for x0, x1, y0, y1 in merge_cells(cells):
+            index += 1
+            box("Rock_%03d" % index, "Rock", (x0, x1), (y0, y1), (bottom, height))
+
+    # пол ходов над рекой
+    over_river = {c for c in set(heights) | rooms if -HALF <= c[0] < HALF}
+    for i, (x0, x1, y0, y1) in enumerate(merge_cells(over_river), 1):
+        box("Rock_Base_%02d" % i, "Rock", (x0, x1), (y0, y1), (RIVER_Z, 0))
+
+
+def build_boulders():
+    """Глыбы по краю и по склонам, чтобы массив читался как скала."""
+    rooms = [(x + CELL / 2, y + CELL / 2) for x, y in room_cells()]
+    index = 0
+    for ring, (scale, z, count) in enumerate((
+            (1.02, 80, 44), (0.9, 620, 32), (0.72, 1200, 24), (0.45, 1800, 16))):
+        for i in range(count):
+            angle = 2 * math.pi * i / count + ring * 0.13
+            x = ROCK_X + math.cos(angle) * ROCK_RX * scale
+            y = ROCK_Y + math.sin(angle) * ROCK_RY * scale
+            size = 220 + (i * 97 + ring * 53) % 260
+            if any(math.hypot(x - mx, y - my) < 600 for mx, my in MOUTHS):
+                continue
+            if near_line(x, y, PATH_UP, size):
+                continue
+            # глыбы не должны прорастать сквозь уступ
+            if -1900 < x < -900 and -3900 < y < -2300 and z + size * 0.6 > LEDGE_Z - 70:
+                continue
+            if z - size * 0.8 < MINE_H and any(
+                    math.hypot(x - rx, y - ry) < size * 0.8 for rx, ry in rooms):
+                continue
+            index += 1
+            rot = unreal.Rotator(pitch=(i * 23) % 36 - 18, yaw=(i * 67) % 90,
+                                 roll=(i * 41) % 30 - 15)
+            mesh("Boulder_%03d" % index, "Rock", cube, (x, y, z),
+                 (size, size * 0.8, size * 0.7), rot)
+
+
+def build_quarry():
+    # деревянная крепь и портал у входа
+    for i, x in enumerate((-2800, -2300, -1800), 1):
+        for side, y in (("L", -5170), ("R", -4830)):
+            box("Timber_%d%s" % (i, side), "Quarry", (x - 20, x + 20),
+                (y - 20, y + 20), (0, MINE_H))
+        box("Timber_%dTop" % i, "Quarry", (x - 20, x + 20), (-5200, -4800),
+            (MINE_H - 40, MINE_H))
+
+    for side, y in (("L", -5040), ("R", -4960)):
+        box("MineRail_" + side, "Quarry", (-3200, -1000), (y - 5, y + 5), (0, 8),
+            solid=False)
+    for name, x, y in (("Outside", -3150, -4700), ("Works", -1200, -4550),
+                       ("Lair", 1400, -4600)):
+        box("Minecart_" + name, "Quarry", (x - 75, x + 75), (y - 50, y + 50), (20, 110))
+
+    box("Window_Sill", "Quarry", (-100, 100), (FALL_Y - 40, FALL_Y - 10), (0, 100))
+
+    # тайный ход выступает из скалы: обшиваем его камнем
+    for label, y, z in (("Secret_Wall_L", (-6260, -6200), (0, MINE_H)),
+                        ("Secret_Wall_R", (-5900, -5840), (0, MINE_H)),
+                        ("Secret_Roof", (-6260, -5840), (MINE_H, MINE_H + 90))):
+        box(label, "Quarry", (2000, 2400), y, z)
+
+    # выход к наёмникам: портал виден, но завален
+    for label, x, y, z in (
+            ("Portal_Post_L", (2780, 2840), (-4880, -4800), (0, 380)),
+            ("Portal_Post_R", (2780, 2840), (-4400, -4320), (0, 380)),
+            ("Portal_Beam", (2780, 2840), (-4900, -4300), (330, 400))):
+        box(label, "Quarry", x, y, z)
+    for i, (x, y, size, height) in enumerate((
+            (2720, -4600, 420, 300), (2930, -4500, 220, 190),
+            (2960, -4720, 160, 120), (3120, -4580, 110, 70)), 1):
+        box("Collapse_Rubble_%d" % i, "Quarry", (x - size / 2, x + size / 2),
+            (y - size / 2, y + size / 2), (0, height))
+
+    box("Water_Flooded", "Quarry", ROOMS["Gallery"][:2], ROOMS["Gallery"][2:],
+        (10, 15), solid=False).static_mesh_component.set_material(0, water_material())
+
+    for i, (x, y) in enumerate(((-2200, -5000), (-1200, -4700), (0, -4000), (0, -4600),
+                                (1300, -4900), (1400, -5900)), 1):
         light = actors.spawn_actor_from_class(
-            unreal.PointLight, unreal.Vector(x, 0, top - 60))
-        register(light, "Tunnel_Light_%d" % i, "Tunnel")
+            unreal.PointLight, unreal.Vector(x, y, MINE_H - 60))
+        register(light, "Quarry_Light_%d" % i, "Quarry")
 
-    # Шорткат: решётка на дальнем выходе. Коллизия выключена до этапа 3,
-    # чтобы маршрут можно было пройти пешком.
-    box("Shortcut_Gate", "Shortcut", (HALF - 300, HALF), (310, 330),
-        (TUNNEL_Z, TUNNEL_Z + 300), solid=False)
 
 
 def build_cliff():
-    y = (CLIFF_Y - 125, CLIFF_Y + 125)
-    ramp("Cliff_Up", "Cliff", (-HALF - 1500, CLIFF_Y, 0), (-HALF, CLIFF_Y, CLIFF_Z), 250)
-    box("Cliff_Ledge", "Cliff", (-HALF, HALF), y, (CLIFF_Z - 50, CLIFF_Z))
-    ramp("Cliff_Down", "Cliff", (HALF, CLIFF_Y, CLIFF_Z), (HALF + 1500, CLIFF_Y, 0), 250)
-    box("Cliff_Overlook", "Cliff", (-150, 150), (y[1], -450), (CLIFF_Z - 50, CLIFF_Z))
-    box("Drop_Cargo", "Cliff", (-75, 75), (-75, 75), (525, 675))
+    """Уступ над ущельем, тропа к нему и водопад."""
+    for i, (a, b) in enumerate(zip(PATH_UP, PATH_UP[1:]), 1):
+        if i == GAP_LEG:
+            cut = GAP / math.dist(a[:2], b[:2])
+            a = tuple(p + (q - p) * cut for p, q in zip(a, b))
+        ramp("Path_Up_%d" % i, "Cliff", a, b, 260, thick=60)
+    # уступ сужается к концу и нависает над рекой
+    for label, x, y in (("Ledge_Base", (-1750, -1050), (-3700, -3100)),
+                        ("Ledge_Mid", (-1700, -1150), (-3100, -2700)),
+                        ("Ledge_Tip", (-1600, -1220), (-2700, -2400))):
+        box(label, "Cliff", x, y, (LEDGE_Z - 70, LEDGE_Z))
+    box("Ledge_Buttress", "Cliff", (-1600, -1200), (-3700, -3200), (RIVER_Z, LEDGE_Z - 70))
+
+    # старая свалка под уступом: сюда годами скидывали пустую породу
+    for i, (x, y, size) in enumerate((
+            (-1500, -2500, 260), (-1250, -2350, 180), (-1750, -2400, 200),
+            (-1400, -2150, 130), (-1600, -2750, 320)), 1):
+        rot = unreal.Rotator(pitch=i * 7, yaw=i * 31, roll=i * 5)
+        mesh("Spoil_%d" % i, "Cliff", cube, (x, y, WATER_Z + size * 0.2),
+             (size, size, size * 0.6), rot)
+
+    water = box("Water_Fall", "Cliff", (-400, 400), (FALL_Y - 10, FALL_Y + 10),
+                (WATER_Z, 800), solid=False)
+    water.static_mesh_component.set_material(0, water_material())
+
+
+def build_spur():
+    """Выступ, за которым прячется вход в каменоломню."""
+    for i, (x, y, z, w, d, h, yaw) in enumerate((
+            (-3250, -4300, 250, 650, 420, 520, 12),
+            (-3500, -4200, 120, 300, 300, 300, 40),
+            (-2950, -4380, 420, 380, 340, 300, -25)), 1):
+        rot = unreal.Rotator(pitch=i * 5 - 10, yaw=yaw, roll=i * 4 - 8)
+        mesh("Screen_Rock_%d" % i, "Rock", cube, (x, y, z), (w, d, h), rot)
+
+
+def build_shore():
+    """Неровные берега: скалы, отмели и камни вместо ровных стен."""
+    index = 0
+    for sign in (-1, 1):
+        y, step = ROCK_Y + 1500, 0
+        while y < BANK_MAX:
+            step += 1
+            seed = step * 37 + (sign + 1) * 11
+            length = 350 + seed % 4 * 130
+            mid = y + length / 2
+            y += length
+            # у деревни оставляем свободным пандус из реки
+            if sign < 0 and 250 < mid + length / 2 and mid - length / 2 < 1650:
+                continue
+            index += 1
+            kind = seed % 3
+            out = 180 + seed % 5 * 90          # насколько выступает в реку
+            x = sign * (HALF - out / 2)
+            rot = unreal.Rotator(pitch=seed % 9 - 4, yaw=seed % 31 - 15, roll=seed % 7 - 3)
+            if kind == 0 and abs(mid) > 700:   # утёс выше берега
+                top = 60 + seed % 4 * 70
+            elif kind == 1:                    # отмель у самой воды
+                top = WATER_Z + 40
+                out += 250
+                x = sign * (HALF - out / 2)
+            else:                              # уступ посередине стены
+                top = -110 - seed % 3 * 30
+            mesh("Shore_%02d" % index, "Shore", cube, (x, mid, (RIVER_Z + top) / 2),
+                 (out, length * 1.15, top - RIVER_Z), rot)
+            # камни в воде и на кромке, чтобы сломать прямую линию
+            size = 120 + seed % 5 * 45
+            mesh("Shore_Stone_%02d" % index, "Shore", cube,
+                 (sign * (HALF - out - size * 0.3), mid + seed % 200 - 100, WATER_Z),
+                 (size, size * 0.8, size * 0.6),
+                 unreal.Rotator(pitch=seed % 40 - 20, yaw=seed % 90, roll=seed % 30 - 15))
+
+
+# русло ниже по течению: поворачивает к деревенской стороне
+BEND = ((0, 1500), (0, 4500), (-1500, 8500), (-3300, 12500))
+END_Y = 12500           # где кончается земля ниже по течению
+
+
+def half_width(y):
+    """От ширины у моста плавно сужается до 9 метров в каждую сторону."""
+    return max(900, HALF - (y - BANK_MAX) * 0.45)
+
+
+def bend_side(x, y):
+    """Расстояние до русла и сторона: True значит берег наёмников."""
+    distance, a, b = min((segment_distance(x, y, a, b), a, b)
+                         for a, b in zip(BEND, BEND[1:]))
+    cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+    return distance, cross < 0
+
+
+# река спускается уступами: на каждой границе всё ниже на STEP_DROP
+STEPS = (3000, 5000, 7000, 9000)
+STEP_DROP = 220
+
+
+def drop_at(y):
+    return STEP_DROP * sum(y > edge for edge in STEPS)
+
+
+def build_downstream():
+    """Дно, вода, водопады и берега за мостом. Всё уходит вниз по течению."""
+    size = 2 * CELL
+    columns = range(-9000 // size, 10600 // size)
+    material = water_material()
+
+    def is_land(i, y):
+        x = (i + 0.5) * size
+        wobble = ((i * 7 + int(y // size) * 13) % 4) * 90
+        return bend_side(x, y)[0] > half_width(y) + wobble
+
+    def water_box(label, x, y, z):
+        water = box(label, "Downstream", x, y, z, solid=False)
+        water.static_mesh_component.set_material(0, material)
+
+    edges = (BANK_MAX,) + STEPS + (END_Y,)
+    index = 0
+    for level, (y0, y1) in enumerate(zip(edges, edges[1:])):
+        drop = level * STEP_DROP
+        box("Bend_Bed_%d" % level, "Downstream", (-9000, 10600), (y0, y1),
+            (RIVER_Z - drop - 50, RIVER_Z - drop))
+        water_box("Bend_Water_%d" % level, (-9000, 10600), (y0, y1),
+                  (WATER_Z - drop - 5, WATER_Z - drop))
+        land = {(i * CELL, j * CELL) for i in columns
+                for j in range(y0 // size, y1 // size)
+                if is_land(i, (j + 0.5) * size)}
+        for x0, x1, cy0, cy1 in merge_cells(land):
+            index += 1
+            box("Bend_Land_%03d" % index, "Downstream", (x0 * 2, x1 * 2),
+                (max(cy0 * 2, y0), cy1 * 2), (RIVER_Z - drop - 50, -drop))
+        if y1 in STEPS and any(not is_land(i, y1 - size / 2) for i in columns):
+            wet = [i for i in columns if not is_land(i, y1 - size / 2)]
+            water_box("Bend_Fall_%d" % (level + 1), (min(wet) * size, (max(wet) + 1) * size),
+                      (y1 - 10, y1 + 10), (WATER_Z - drop - STEP_DROP, WATER_Z - drop))
+
+
+BIG_ROCK = (2800, 3300, 1500)   # центр скалы у моста и высота её вершины
+CAMP = (8200, 7000)             # центр лагеря роты
+
+
+def build_big_rock():
+    """Скала из многих глыб: широкое основание, неровная вершина."""
+    cx, cy, top = BIG_ROCK
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    bottom, index = -500, 0
+    layers = ((950, 0.0, 7), (750, 0.25, 6), (540, 0.5, 5), (340, 0.72, 4), (150, 0.9, 2))
+    for level, (radius, height, count) in enumerate(layers):
+        z = bottom + (top - bottom) * height
+        for i in range(count):
+            index += 1
+            seed = index * 37
+            angle = 2 * math.pi * i / count + level * 0.9
+            x = cx + math.cos(angle) * radius * 0.65
+            y = cy + math.sin(angle) * radius * 0.5
+            size = radius * (0.75 + seed % 5 * 0.09) + 180
+            rot = unreal.Rotator(pitch=seed % 36 - 18, yaw=seed % 90, roll=seed % 28 - 14)
+            mesh("Big_Rock_%02d" % index, "Company", sphere if index % 4 == 0 else cube,
+                 (x, y, z), (size, size * 0.8, size * 0.85), rot)
+
+
+def build_company_camp():
+    cx, cy = CAMP
+    base = -drop_at(cy)
+    for i, (dx, dy) in enumerate(((-600, -300), (0, 0), (700, -400),
+                                  (-300, 500), (400, 700), (1000, 300)), 1):
+        mesh("Camp_Tent_%d" % i, "Company", cube, (cx + dx, cy + dy, base),
+             (380, 260, 260), unreal.Rotator(pitch=0, yaw=i * 25 % 90, roll=45), solid=False)
+    for i, (dx, dy, height) in enumerate(((-200, 200, 1300), (500, 100, 1100),
+                                          (800, 900, 1200)), 1):
+        mesh("Camp_Smoke_%d" % i, "Company", cylinder, (cx + dx, cy + dy, base + height / 2),
+             (130, 130, height), solid=False)
+
+
+def build_river_forest():
+    """Лес идёт прямо вперёд по Y, не повторяя изгиб реки."""
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    index = 0
+    for row in range(18):
+        for col in range(8):
+            x = 1100 + col * 420 + (row % 2) * 210 + (col * 53 + row * 31) % 150
+            y = 4900 + row * 220 + (col * 37 + row * 71) % 120
+            distance, far_side = bend_side(x, y)
+            if not far_side or distance < half_width(y) + 500:
+                continue
+            index += 1
+            ground = -drop_at(y)
+            crown = 280 + (index * 47) % 90
+            mesh("River_Trunk_%03d" % index, "Downstream", cylinder, (x, y, ground + 130),
+                 (60, 60, 260))
+            mesh("River_Crown_%03d" % index, "Downstream", sphere, (x, y, ground + 320),
+                 (crown, crown, crown), solid=False)
+
+
+def build_forest():
+    """Лес и кусты по дороге к скале. Расстановка всегда одна и та же."""
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    trees = bushes = 0
+    heights = rock_heights()
+    for sign, y_from, y_to in ((-1, -8800, -900), (1, -9200, -1400)):
+        for col in range(8):
+            for row in range(30):
+                x = sign * (2150 + col * 370 + (row * 137) % 190)
+                y = y_from + row * 290 + (col * 211) % 170
+                if y > y_to or abs(x) > HALF + BANK_SIZE - 80:
+                    continue
+                if (rock_radius(x, y) < 1.18
+                        or (int(x // CELL) * CELL, int(y // CELL) * CELL) in heights):
+                    continue
+                if any(math.hypot(x - mx, y - my) < 350 for mx, my in MOUTHS):
+                    continue
+                # тропы и рельсы свободны
+                if (near_line(x, y, PATH_UP, 260)
+                        or near_line(x, y, TRAIL, 170)):
+                    continue
+                if (col + row * 3) % 5 < 3:
+                    trees += 1
+                    width = 50 + (trees * 17) % 45
+                    height = 420 + (trees * 73) % 260
+                    mesh("Tree_%03d" % trees, "Forest", cylinder, (x, y, height / 2),
+                         (width, width, height))
+                else:
+                    bushes += 1
+                    width = 130 + (bushes * 29) % 120
+                    mesh("Bush_%03d" % bushes, "Forest", sphere, (x, y, width * 0.25),
+                         (width, width, width * 0.7), solid=False)
 
 
 def build_markers():
     marker("NPC_Marta", -3800, 400, 0)
     marker("NPC_Varga", 600, 0, 0)
-    marker("NPC_Deserter", -1850, -100, TUNNEL_Z)
+    marker("NPC_Deserter", -3200, -5500, 0)
     marker("Enemy_Guard_1", 300, -200, 0)
     marker("Enemy_Guard_2", 300, 200, 0)
-    marker("Enemy_Creature", 600, 0, TUNNEL_Z, height=250)
+    marker("Enemy_Creature", 1300, -5000, 0, height=250)
     box("Cart", "Markers", (-2700, -2450), (-100, 100), (0, 150), solid=False)
     box("Checkpoint_Barrier", "Markers", (800, 830), (-300, 300), (0, 200), solid=False)
+
+    # точки взаимодействия квеста: (имя, x, y, пол, размеры)
+    for label, x, y, z, size in (
+            ("Note_1_Ledge", -1400, -2900, LEDGE_Z, (40, 30, 10)),   # записки рудокопов
+            ("Note_2_Works", -1200, -4600, 0, (40, 30, 10)),
+            ("Note_3_Gallery", 0, -4550, 0, (40, 30, 10)),
+            ("Use_LedgerStash", 1350, -4250, 0, (60, 60, 40)),    # диалог
+            ("Use_WaterBarrel", 2600, 300, 0, (90, 90, 120)),         # яд
+            ("Use_GuardCampfire", 100, 220, 0, (80, 80, 30))):        # разведка
+        box(label, "Markers", (x - size[0] / 2, x + size[0] / 2),
+            (y - size[1] / 2, y + size[1] / 2), (z, z + size[2]), solid=False)
 
     for label, x, y, z in (
             ("Patrol_Guard1_A", -600, -200, 0), ("Patrol_Guard1_B", 700, -200, 0),
             ("Patrol_Guard2_A", 700, 200, 0), ("Patrol_Guard2_B", -600, 200, 0),
-            ("Patrol_Creature_A", -900, 0, TUNNEL_Z),
-            ("Patrol_Creature_B", 1500, 0, TUNNEL_Z)):
+            ("Patrol_Creature_A", -600, -4600, 0),
+            ("Patrol_Creature_B", 1300, -5200, 0)):
         point(label, x, y, z)
+
+
+def build_trail():
+    """След пропавшего селянина: от деревни к каменоломне и внутрь."""
+    for label, x, y, z, size in (
+            ("Trail_1_Hat", -3400, -700, 0, (40, 40, 15)),
+            ("Trail_2_Shoe", -4150, -1600, 0, (30, 15, 15)),
+            ("Trail_3_Cloth", -4200, -3400, 0, (50, 10, 40)),
+            ("Trail_4_Lantern", -3700, -4900, 0, (25, 25, 35)),
+            ("Trail_5_Body", 500, -4600, 0, (180, 60, 30))):
+        box(label, "Trail", (x - size[0] / 2, x + size[0] / 2),
+            (y - size[1] / 2, y + size[1] / 2), (z, z + size[2]), solid=False)
 
 
 def place_player_start():
@@ -189,9 +639,21 @@ open_map()
 with unreal.ScopedEditorTransaction("Build greybox"):
     clear_old()
     build_main()
-    build_tunnel()
+    build_bridge()
+    build_massif()
+    build_boulders()
+    build_quarry()
+    build_water()
     build_cliff()
+    build_spur()
+    build_shore()
+    build_downstream()
+    build_big_rock()
+    build_company_camp()
+    build_river_forest()
+    build_forest()
     build_markers()
+    build_trail()
     place_player_start()
 levels.save_current_level()
 unreal.log("Greybox построен и сохранён: " + MAP_PATH)
