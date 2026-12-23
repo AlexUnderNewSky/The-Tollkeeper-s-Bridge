@@ -4,7 +4,7 @@
 Повторный запуск удаляет и строит заново всё с тегом GB_Script, поэтому ручные
 правки таких объектов пропадут. Размеры меняй здесь, в см.
 
-Оси: X идёт вдоль моста (деревня -X, дальний берег +X), Z = 0 это настил моста.
+Оси: X идёт вдоль моста (деревня -X, берег заставы +X), Z = 0 это настил моста.
 """
 import math
 
@@ -34,14 +34,19 @@ LEDGE_Z = 1600                      # уступ, с которого пуска
 ROOMS = {
     "Adit":     (-2800, -1500, -5200, -4800),  # вход со стороны деревни
     "Works":    (-1500, -900, -5200, -4400),   # старая выработка
-    "Gallery":  (-900, 900, -4800, -4400),     # затопленная штольня
+    "Gallery":  (-900, 1100, -4800, -4400),    # затопленная штольня: прямой путь в логово
     "Grotto":   (-400, 400, -4400, -3600),     # грот за водопадом
     "Window":   (-100, 100, -3600, -3100),     # проём к воде
-    "Lair":     (900, 1700, -5500, -4400),     # логово существа
+    "Lair":     (700, 1900, -5900, -4800),     # логово существа
     "Collapse": (1700, 2800, -4800, -4400),    # заваленный выход к наёмникам
-    "Secret_A": (1200, 1600, -6200, -5500),    # тайный ход
+    "Secret_A": (1200, 1600, -6200, -5900),    # тайный ход
     "Secret_B": (1600, 2400, -6200, -5900),    # его выход в лес
-    "Stash":    (1200, 1500, -4400, -4100),    # тайник с книгой
+    "Stash":    (1900, 2400, -5700, -5200),    # лёжка твари: сундук с жалованьем
+    # обходной лаз: горлышки в 100 см пропускают героя, но не тварь
+    "Crawl_In":    (-1200, -1100, -5600, -5200),
+    "Crawl":       (-1200, 600, -5800, -5600),
+    "Crawl_Niche": (-500, -100, -6100, -5800),
+    "Crawl_Out":   (600, 700, -5700, -5600),
     "Camp":     (-2000, -1600, -5600, -5200),  # стоянка Илко
 }
 MOUTHS = ((-2800, -5000), (2750, -4600), (2300, -6050), (0, -3200))
@@ -322,7 +327,7 @@ def build_quarry():
         box("MineRail_" + side, "Quarry", (-3200, -1000), (y - 5, y + 5), (0, 8),
             solid=False)
     for name, x, y in (("Outside", -3150, -4700), ("Works", -1200, -4550),
-                       ("Lair", 1400, -4600)):
+                       ("Lair", 1780, -4950)):
         box("Minecart_" + name, "Quarry", (x - 75, x + 75), (y - 50, y + 50), (20, 110))
 
     box("Window_Sill", "Quarry", (-100, 100), (FALL_Y - 40, FALL_Y - 10), (0, 100))
@@ -348,8 +353,8 @@ def build_quarry():
     box("Water_Flooded", "Quarry", ROOMS["Gallery"][:2], ROOMS["Gallery"][2:],
         (10, 15), solid=False).static_mesh_component.set_material(0, water_material())
 
-    for i, (x, y) in enumerate(((-2200, -5000), (-1200, -4700), (0, -4000), (0, -4600),
-                                (1300, -4900), (1400, -5900)), 1):
+    for i, (x, y) in enumerate(((-2200, -5000), (-1200, -4700), (0, -4000), (0, -4600), (2150, -5450),
+                                (1300, -5300), (1400, -6050), (-300, -5850)), 1):
         light = actors.spawn_actor_from_class(
             unreal.PointLight, unreal.Vector(x, y, MINE_H - 60))
         register(light, "Quarry_Light_%d" % i, "Quarry")
@@ -567,6 +572,8 @@ def build_forest():
                     continue
                 if any(math.hypot(x - mx, y - my) < 350 for mx, my in MOUTHS):
                     continue
+                if 2400 < x < 3500 and -6600 < y < -5500:   # площадка под отвесным выходом
+                    continue
                 # тропы и рельсы свободны
                 if (near_line(x, y, PATH_UP, 260)
                         or near_line(x, y, TRAIL, 170)):
@@ -584,27 +591,48 @@ def build_forest():
                          (width, width, width * 0.7), solid=False)
 
 
+def build_camp_screen():
+    """Густой ельник ниже по реке: с берега телеги лагерь и дымы не видны, только с уступа."""
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    index = 0
+    for row, y in enumerate((850, 1050, 1250, 1450)):
+        for col in range(40):
+            x = 2100 + col * 200 + (row % 2) * 100 + (col * 37 + row * 11) % 60
+            if rock_radius(x, y) < 1.1:
+                continue
+            index += 1
+            top = 700 + (index * 67) % 140
+            crown = 300 + (index * 43) % 80
+            mesh("Screen_Trunk_%03d" % index, "Downstream", cylinder, (x, y, 150),
+                 (70, 70, 300))
+            mesh("Screen_Crown_%03d" % index, "Downstream", sphere, (x, y, (top + 120) / 2),
+                 (crown, crown, top - 120), solid=False)
+    # сквозь чащу не пройти: невидимая стена за вторым рядом
+    wall = box("Screen_Wall", "Downstream", (2000, 9400), (1540, 1580), (0, 400))
+    wall.set_actor_hidden_in_game(True)
+    wall.set_is_temporarily_hidden_in_editor(True)
+
+
 def build_markers():
-    marker("NPC_Marta", -3800, 400, 0)
-    marker("NPC_Varga", 600, 0, 0)
-    marker("Enemy_Guard_1", 300, -200, 0)
-    marker("Enemy_Guard_2", 300, 200, 0)
-    marker("Enemy_Creature", 1300, -5000, 0, height=250)
-    box("Cart", "Markers", (-2700, -2450), (-100, 100), (0, 150), solid=False)
-    box("Checkpoint_Barrier", "Markers", (800, 830), (-300, 300), (0, 200), solid=False)
+    # герой приходит с телегой со стороны заставы (+X), деревня за мостом
+    marker("NPC_Varga", 2150, 150, 0)
+    marker("Enemy_Guard_1", 2570, 410, 0, height=130)   # сидят у костра
+    marker("Enemy_Guard_2", 2740, 500, 0, height=130)
+    box("Cart", "Markers", (2025, 2275), (-550, -350), (0, 150), solid=False)
+    box("Checkpoint_Barrier", "Markers", (2020, 2050), (-300, 300), (0, 200), solid=False)
 
     # точки взаимодействия квеста: (имя, x, y, пол, размеры)
     for label, x, y, z, size in (
             ("Note_1_Ledge", -1400, -2900, LEDGE_Z, (40, 30, 10)),   # записки рудокопов
             ("Note_2_Works", -1200, -4600, 0, (40, 30, 10)),
             ("Note_3_Gallery", 0, -4550, 0, (40, 30, 10)),
-            ("Use_GuardCampfire", 100, 220, 0, (80, 80, 30))):        # разведка
+            ("Use_GuardCampfire", 2600, -900, 0, (80, 80, 30))):      # разведка
         box(label, "Markers", (x - size[0] / 2, x + size[0] / 2),
             (y - size[1] / 2, y + size[1] / 2), (z, z + size[2]), solid=False)
 
     for label, x, y, z in (
-            ("Patrol_Guard1_A", -600, -200, 0), ("Patrol_Guard1_B", 700, -200, 0),
-            ("Patrol_Guard2_A", 700, 200, 0), ("Patrol_Guard2_B", -600, 200, 0),
+            ("Patrol_Guard1_A", 2100, -200, 0), ("Patrol_Guard1_B", 2900, -200, 0),
+            ("Patrol_Guard2_A", 2900, 300, 0), ("Patrol_Guard2_B", 2100, 300, 0),
             ("Patrol_Creature_A", -600, -4600, 0),
             ("Patrol_Creature_B", 1300, -5200, 0)):
         point(label, x, y, z)
@@ -622,14 +650,104 @@ def build_trail():
             (y - size[1] / 2, y + size[1] / 2), (z, z + size[2]), solid=False)
 
 
+def build_traces():
+    """Чем кончилась вылазка Илко: кровь от тайника до выхода и брошенная сумка."""
+    blood = unreal.load_asset("/Game/Greybox/M_Creature")
+    drops = ((1950, -5450), (1700, -5500), (1400, -5640), (1000, -5700), (660, -5660),
+             (300, -5700), (-300, -5720), (-800, -5690), (-1150, -5550), (-1150, -5300))
+    for i, (x, y) in enumerate(drops, 1):
+        size = 25 + (i * 17) % 30
+        drop = box("Blood_%02d" % i, "Trail", (x - size, x + size), (y - size * 0.6, y + size * 0.6),
+                   (0, 2), solid=False)
+        if blood:
+            drop.static_mesh_component.set_material(0, blood)
+    box("Ilko_Bag", "Trail", (-340, -270), (-5990, -5940), (0, 40), solid=False)
+
+
+def build_post():
+    """Застава на своём берегу: меловая доска у моста."""
+    # меловая доска у въезда на мост
+    for i, x in enumerate((2060, 2240), 1):
+        box("Board_Leg_%d" % i, "Post", (x - 8, x + 8), (412, 428), (0, 90), solid=False)
+    box("Board_Chalk", "Post", (2040, 2260), (410, 430), (90, 230))
+
+
+def build_campfire():
+    """Костёр заставы: сюда садятся стражники, отсюда слышен их разговор."""
+    mesh("Campfire_Ring", "Post", cylinder, (2660, 440, 6), (110, 110, 12), solid=False)
+    for i, yaw in enumerate((20, 80, 140), 1):
+        mesh("Campfire_Log_%d" % i, "Post", cube, (2660, 440, 20), (80, 14, 14),
+             unreal.Rotator(pitch=0, yaw=yaw, roll=0), solid=False)
+    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(2660, 440, 90))
+    light.point_light_component.set_light_color(unreal.LinearColor(1.0, 0.45, 0.1, 1.0))
+    light.point_light_component.set_intensity(12.0)
+    register(light, "Campfire_Light", "Post")
+
+
+def build_village_well():
+    """Деревенский колодец: высох сам."""
+    x, y = -2900, 650
+    mesh("VillageWell_Ring", "Village", cylinder, (x, y, 45), (220, 220, 90))
+    for i, dx in enumerate((-100, 100), 1):
+        box("VillageWell_Post_%d" % i, "Village", (x + dx - 8, x + dx + 8), (y - 8, y + 8),
+            (0, 250), solid=False)
+    box("VillageWell_Roof", "Village", (x - 140, x + 140), (y - 70, y + 70), (250, 270),
+        solid=False)
+
+
+def build_herbalist():
+    """Дом травника за колодцем: дверь к мосту, склянка на дальней полке."""
+    for label, x, y, z in (
+            ("Back", (-3920, -3900), (950, 1350), (0, 260)),
+            ("Side_L", (-3900, -3520), (950, 970), (0, 260)),
+            ("Side_R", (-3900, -3520), (1330, 1350), (0, 260)),
+            ("Front_L", (-3540, -3520), (970, 1090), (0, 260)),
+            ("Front_R", (-3540, -3520), (1210, 1330), (0, 260)),
+            ("Lintel", (-3540, -3520), (1090, 1210), (210, 260)),
+            ("Shelf", (-3900, -3840), (1070, 1230), (110, 120)),
+            ("Bed", (-3800, -3620), (970, 1060), (0, 45))):
+        box("Herbalist_" + label, "Village", x, y, z)
+
+
+def build_forest_bells():
+    """Колокольчики на верёвке вдоль опушки: предупредить, что из леса идёт тварь."""
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    y, xs = -1350, list(range(2100, 4901, 350))
+    for i, x in enumerate(xs):
+        box("Bell_Post_%d" % i, "Post", (x - 6, x + 6), (y - 6, y + 6), (0, 130), solid=False)
+    for i, (a, b) in enumerate(zip(xs, xs[1:])):
+        box("Bell_Rope_%d" % i, "Post", (a, b), (y - 2, y + 2), (120, 123), solid=False)
+        mesh("Bell_%d" % i, "Post", sphere, ((a + b) / 2, y, 100), (22, 22, 28), solid=False)
+
+
+def build_cliff_exit():
+    """Ход Илко со стороны наёмников: дыра высоко в стене, снаружи не залезть."""
+    for label, y, z in (("Low", (-6260, -5840), (0, 480)),
+                        ("Left", (-6260, -6110), (480, 620)),
+                        ("Right", (-5990, -5840), (480, 620)),
+                        ("Top", (-6260, -5840), (620, 760))):
+        box("CliffExit_" + label, "Quarry", (2400, 2460), y, z)
+    box("CliffExit_Dark", "Quarry", (2340, 2360), (-6110, -5990), (480, 620))
+    box("Rope_Torn", "Quarry", (2462, 2470), (-6056, -6044), (330, 490), solid=False)
+    box("Rope_Fallen", "Quarry", (2520, 2680), (-6080, -6060), (0, 8), solid=False)
+    box("Rope_Coil", "Quarry", (2500, 2560), (-6090, -6030), (0, 16), solid=False)
+    box("Chest_Box", "Quarry", (2270, 2340), (-5500, -5400), (0, 60))      # сундук в лёжке
+    box("Chest_Lid", "Quarry", (2265, 2345), (-5505, -5395), (60, 75))
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    mesh("Merc_Helmet", "Quarry", sphere, (2600, -5960, 10), (45, 45, 35), solid=False)
+    for i, y in enumerate((-6180, -6140, -5940), 1):
+        box("Claw_Mark_%d" % i, "Quarry", (2460, 2464), (y, y + 10), (140, 420), solid=False)
+
+
 def place_player_start():
     starts = [a for a in actors.get_all_level_actors()
               if isinstance(a, unreal.PlayerStart)]
-    location = unreal.Vector(-3500, 0, 100)
+    location = unreal.Vector(3300, -150, 100)
+    rotation = unreal.Rotator(pitch=0, yaw=180, roll=0)   # лицом к мосту и деревне
     if starts:
-        starts[0].set_actor_location_and_rotation(location, unreal.Rotator(), False, False)
+        starts[0].set_actor_location_and_rotation(location, rotation, False, False)
     else:
-        actors.spawn_actor_from_class(unreal.PlayerStart, location)
+        actors.spawn_actor_from_class(unreal.PlayerStart, location, rotation)
 
 
 open_map()
@@ -647,10 +765,18 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_downstream()
     build_big_rock()
     build_company_camp()
+    build_camp_screen()
     build_river_forest()
     build_forest()
     build_markers()
+    build_post()
+    build_campfire()
+    build_village_well()
+    build_herbalist()
+    build_forest_bells()
+    build_cliff_exit()
     build_trail()
+    build_traces()
     place_player_start()
 levels.save_current_level()
 unreal.log("Greybox построен и сохранён: " + MAP_PATH)
