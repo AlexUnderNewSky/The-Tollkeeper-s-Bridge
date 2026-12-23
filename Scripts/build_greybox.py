@@ -34,14 +34,19 @@ LEDGE_Z = 1600                      # уступ, с которого пуска
 ROOMS = {
     "Adit":     (-2800, -1500, -5200, -4800),  # вход со стороны деревни
     "Works":    (-1500, -900, -5200, -4400),   # старая выработка
-    "Gallery":  (-900, 1100, -4800, -4400),    # затопленная штольня: прямой путь в логово
+    "Gallery":  (-900, 1500, -4800, -4400),    # затопленная штольня: прямой путь в логово
     "Grotto":   (-400, 400, -4400, -3600),     # грот за водопадом
     "Window":   (-100, 100, -3600, -3100),     # проём к воде
-    "Lair":     (700, 1900, -5900, -4800),     # логово существа
+    "Hall":     (1100, 1900, -5900, -4800),    # верхний зал над логовом
+    "Ramp":     (700, 1100, -5500, -4800),     # спуск в логово
+    "Crawl_Link": (700, 1100, -5700, -5600),
+    "Drift_N":  (-2000, -1700, -4800, -4000),  # обходные штреки
+    "Drift_E":  (-1700, -600, -4300, -4000),
+    "Drift_S":  (-900, -600, -4400, -4300),
+    "Store":    (-700, -200, -5400, -4800),    # склад инструмента
     "Collapse": (1700, 2800, -4800, -4400),    # заваленный выход к наёмникам
     "Secret_A": (1200, 1600, -6200, -5900),    # тайный ход
     "Secret_B": (1600, 2400, -6200, -5900),    # его выход в лес
-    "Stash":    (1900, 2400, -5700, -5200),    # лёжка твари: сундук с жалованьем
     # обходной лаз: горлышки в 100 см пропускают героя, но не тварь
     "Crawl_In":    (-1200, -1100, -5600, -5200),
     "Crawl":       (-1200, 600, -5800, -5600),
@@ -49,6 +54,9 @@ ROOMS = {
     "Crawl_Out":   (600, 700, -5700, -5600),
     "Camp":     (-2000, -1600, -5600, -5200),  # стоянка Илко
 }
+DEPTH = 350                                # насколько логово ниже штолен
+CORRIDOR = (700, 1400, -5900, -5500)       # после спуска направо: коридор
+ARENA = (1400, 2400, -6100, -5000)         # и зал, где дерутся
 MOUTHS = ((-2800, -5000), (2750, -4600), (2300, -6050), (0, -3200))
 
 # тропа на уступ и рельсы от уступа до барьера
@@ -138,13 +146,27 @@ def point(label, x, y, floor_z):
 
 def build_main():
     end = HALF + BANK_SIZE
-    for name, sign in (("Village", -1), ("Far", 1)):
-        box("Bank_" + name, "Banks", sorted((sign * HALF, sign * end)),
-            (BANK_MIN, BANK_MAX), (BANK_Z, 0))
+    box("Bank_Village", "Banks", (-end, -HALF), (BANK_MIN, BANK_MAX), (BANK_Z, 0))
+    build_far_bank()
     box("River_Bed", "Banks", (-HALF, HALF), (BANK_MIN, BANK_MAX), (RIVER_Z - 50, RIVER_Z))
     for side, y in (("L", BANK_MIN - 25),):
         box("River_Wall_" + side, "Banks", (-HALF, HALF), (y - 25, y + 25),
             (RIVER_Z - 50, RIVER_Z + 400))
+
+
+    # площадка за краем берега: деревня стоит в стороне от дороги
+    box("Bank_Hamlet", "Banks", (-8600, -HALF - BANK_SIZE), (-2600, 6500), (BANK_Z, 0))
+
+
+def build_far_bank():
+    """Дальний берег с выемкой под арену."""
+    end = HALF + BANK_SIZE
+    ax0, ax1, ay0, ay1 = ARENA
+    for name, x, y, z in (("Bank_Far", (HALF, end), (ay1, BANK_MAX), (BANK_Z, 0)),
+                          ("Bank_Far_South", (HALF, end), (BANK_MIN, ay0), (BANK_Z, 0)),
+                          ("Bank_Far_East", (ax1, end), (ay0, ay1), (BANK_Z, 0)),
+                          ("Bank_Far_Under", (HALF, ax1), (ay0, ay1), (BANK_Z, -DEPTH))):
+        box(name, "Banks", x, y, z)
 
 
 def build_bridge():
@@ -184,6 +206,11 @@ def build_water():
     water = box("River_Water", "Banks", (-HALF, HALF), (ROCK_Y, BANK_MAX),
                 (WATER_Z - 5, WATER_Z), solid=False)
     water.static_mesh_component.set_material(0, water_material())
+
+
+def area_cells(area):
+    x0, x1, y0, y1 = area
+    return {(x, y) for x in range(x0, x1, CELL) for y in range(y0, y1, CELL)}
 
 
 def rock_radius(x, y):
@@ -282,8 +309,15 @@ def build_massif():
 
     # пол ходов над рекой
     over_river = {c for c in set(heights) | rooms if -HALF <= c[0] < HALF}
-    for i, (x0, x1, y0, y1) in enumerate(merge_cells(over_river), 1):
+    lair, hole = area_cells(CORRIDOR) | area_cells(ARENA), area_cells(ROOMS["Ramp"])
+    for i, (x0, x1, y0, y1) in enumerate(merge_cells(over_river - lair - hole), 1):
         box("Rock_Base_%02d" % i, "Rock", (x0, x1), (y0, y1), (RIVER_Z, 0))
+    for i, (x0, x1, y0, y1) in enumerate(merge_cells({c for c in lair | hole if c[0] < HALF}), 1):
+        box("Rock_Deep_%02d" % i, "Rock", (x0, x1), (y0, y1), (RIVER_Z, -DEPTH))
+    # перекрытие над логовом там, где сверху ход
+    slab = {c for c in lair if c in rooms or c not in heights}
+    for i, (x0, x1, y0, y1) in enumerate(merge_cells(slab), 1):
+        box("Rock_Slab_%02d" % i, "Rock", (x0, x1), (y0, y1), (-30, 0))
 
 
 def build_boulders():
@@ -353,12 +387,124 @@ def build_quarry():
     box("Water_Flooded", "Quarry", ROOMS["Gallery"][:2], ROOMS["Gallery"][2:],
         (10, 15), solid=False).static_mesh_component.set_material(0, water_material())
 
-    for i, (x, y) in enumerate(((-2200, -5000), (-1200, -4700), (0, -4000), (0, -4600), (2150, -5450),
-                                (1300, -5300), (1400, -6050), (-300, -5850)), 1):
+    for i, (x, y) in enumerate(((-2200, -5000), (-1200, -4700), (0, -4000), (0, -4600), (1500, -5100),
+                                (900, -5100), (1400, -6050), (-300, -5850),
+                                (-1850, -4400), (-1100, -4150), (-450, -5100)), 1):
         light = actors.spawn_actor_from_class(
             unreal.PointLight, unreal.Vector(x, y, MINE_H - 60))
         register(light, "Quarry_Light_%d" % i, "Quarry")
 
+
+
+def wood_material():
+    path = "/Game/Greybox/M_Wood_Greybox"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        "M_Wood_Greybox", "/Game/Greybox", unreal.Material, unreal.MaterialFactoryNew())
+    color = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionConstant3Vector, -300, 0)
+    color.set_editor_property("constant", unreal.LinearColor(0.16, 0.08, 0.03, 1))
+    unreal.MaterialEditingLibrary.connect_material_property(
+        color, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    unreal.MaterialEditingLibrary.recompile_material(material)
+    unreal.EditorAssetLibrary.save_asset(path)
+    return material
+
+
+def wood(label, x, y, z, solid=True):
+    actor = box(label, "Quarry", x, y, z, solid=solid)
+    actor.static_mesh_component.set_material(0, wood_material())
+    return actor
+
+
+def plank_wall(prefix, x0, x1, y0, y1, floor):
+    """Три доски внахлёст вдоль стены и стойки по краям."""
+    for i, z in enumerate((25, 105, 185), 1):
+        wood("%s_Board%d" % (prefix, i), (x0, x1), (y0, y1), (floor + z, floor + z + 65), solid=False)
+    for i, (px, py) in enumerate(((x0, y0), (x1, y1)), 1):
+        wood("%s_Stud%d" % (prefix, i), (px - 9, px + 9), (py - 9, py + 9),
+             (floor, floor + 270), solid=False)
+
+
+def build_mine_wood():
+    """Спуск, крепь и убранство брошенной каменоломни."""
+    rooms = set().union(*(area_cells(a) for a in ROOMS.values()))
+    # обшивка стен досками: участками по три метра, через один
+    index = 0
+    for name in ("Adit", "Works", "Drift_N", "Drift_E", "Store", "Hall", "Corridor", "Arena"):
+        lair = name in ("Corridor", "Arena")
+        x0, x1, y0, y1 = {"Corridor": CORRIDOR, "Arena": ARENA}[name] if lair else ROOMS[name]
+        inside = area_cells((x0, x1, y0, y1))
+        opened = area_cells(CORRIDOR) | area_cells(ARENA) | area_cells(ROOMS["Ramp"]) if lair else rooms
+        floor = -DEPTH if lair else 0
+        for x in range(x0, x1, 300):
+            for side, y, edge in (("S", y0, y0 - CELL), ("N", y1 - 8, y1)):
+                end = min(x + 300, x1)
+                if (x // 300) % 2 == 0 and not any((c, edge) in opened for c in range(x, end, CELL)):
+                    index += 1
+                    plank_wall("Plank_%02d%s" % (index, side), x + 10, end - 10, y, y + 8, floor)
+        for y in range(y0, y1, 300):
+            for side, x, edge in (("W", x0, x0 - CELL), ("E", x1 - 8, x1)):
+                end = min(y + 300, y1)
+                if (y // 300) % 2 == 0 and not any((edge, c) in opened for c in range(y, end, CELL)):
+                    index += 1
+                    plank_wall("Plank_%02d%s" % (index, side), x, x + 8, y + 10, end - 10, floor)
+
+    # спуск: пандус из досок и перила вокруг проёма
+    rx0, rx1, ry0, ry1 = ROOMS["Ramp"]
+    mid = (rx0 + rx1) / 2
+    ramp("Lair_Ramp", "Quarry", (mid, ry0, -DEPTH), (mid, ry1, 0), rx1 - rx0, thick=40
+         ).static_mesh_component.set_material(0, wood_material())
+    for i, y in enumerate(range(ry0, ry1 - 100, 150), 1):
+        wood("Rail_Post_%d" % i, (rx1 - 8, rx1 + 8), (y - 8, y + 8), (0, 100))
+    wood("Rail_Bar", (rx1 - 5, rx1 + 5), (ry0, ry1 - 150), (85, 100))
+
+    # рамы крепи: (название, где стоит, ось прохода, пол, высота)
+    frames = (("DriftA", (-1850, -4500), "y", 0, MINE_H), ("DriftB", (-1400, -4150), "x", 0, MINE_H),
+              ("DriftC", (-900, -4150), "x", 0, MINE_H), ("RampTop", (mid, -4820), "y", 0, MINE_H),
+              ("HallA", (1250, -4600), "x", 0, MINE_H), ("GalleryA", (-300, -4600), "x", 0, MINE_H),
+              ("LairDoor", (1400, -5700), "x", -DEPTH, 320))
+    for name, (x, y), axis, floor, height in frames:
+        half = 190 if name == "RampTop" or axis == "x" else 140
+        posts = ((x - half, y), (x + half, y)) if axis == "y" else ((x, y - half), (x, y + half))
+        for i, (px, py) in enumerate(posts, 1):
+            wood("Frame_%s_%d" % (name, i), (px - 14, px + 14), (py - 14, py + 14), (floor, floor + height))
+        (ax, ay), (bx, by) = posts
+        wood("Frame_%s_Top" % name, (ax - 14, bx + 14), (ay - 14, by + 14),
+             (floor + height - 35, floor + height), solid=False)
+
+    # склад и штреки: ящики, бочки, стол
+    for i, (x, y, size) in enumerate(((-640, -5330, 80), (-550, -5340, 60), (-640, -5240, 55),
+                                      (-1950, -4080, 90), (-1850, -4060, 60), (1820, -4880, 75)), 1):
+        wood("Crate_%d" % i, (x - size / 2, x + size / 2), (y - size / 2, y + size / 2), (0, size))
+    for i, (x, y) in enumerate(((-280, -5320), (-280, -5230), (-1650, -5150), (-700, -4060)), 1):
+        mesh("Barrel_%d" % i, "Quarry", cylinder, (x, y, 50), (70, 70, 100)
+             ).static_mesh_component.set_material(0, wood_material())
+    wood("Table_Top", (-520, -360), (-5380, -5300), (75, 85))
+    for i, (x, y) in enumerate(((-510, -5370), (-370, -5370), (-510, -5310), (-370, -5310)), 1):
+        wood("Table_Leg_%d" % i, (x - 5, x + 5), (y - 5, y + 5), (0, 75), solid=False)
+
+    # арена: опоры по краям, чтобы середина осталась под бой
+    f = -DEPTH
+    for i, (x, y) in enumerate(((1550, -6050), (2150, -6050), (1550, -5060), (2150, -5060)), 1):
+        wood("Lair_Prop_%d" % i, (x - 18, x + 18), (y - 18, y + 18), (f, f + 320))
+    for i, x in enumerate((1550, 2150), 1):
+        wood("Lair_PropTop_%d" % i, (x - 18, x + 18), (-6090, -5010), (f + 285, f + 320), solid=False)
+    wood("Chest_Dais", (2240, 2390), (-5670, -5430), (f, f + 4), solid=False)
+    wood("Lair_Bunk", (1420, 1540), (-6090, -5930), (f, f + 40))
+    wood("Lair_Cart_Body", (1700, 1860), (-5090, -5010), (f + 30, f + 90))
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    for i, (x, y) in enumerate(((2330, -5340), (2270, -5290), (2320, -5980), (1430, -5080)), 1):
+        mesh("Lair_Sack_%d" % i, "Quarry", sphere, (x, y, f + 30), (80, 70, 70), solid=False)
+    for i in range(30):
+        x, y = 1480 + (i * 137) % 850, -6040 + (i * 89) % 980
+        mesh("Bone_%02d" % i, "Quarry", cube, (x, y, f + 4), (45 + i * 7 % 30, 8, 8),
+             unreal.Rotator(pitch=0, yaw=i * 47, roll=0), solid=False)
+    for i, (x, y) in enumerate(((900, -5700), (1700, -5300), (1700, -5850), (2250, -5550)), 1):
+        light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(x, y, f + 250))
+        light.point_light_component.set_light_color(unreal.LinearColor(1.0, 0.5, 0.2, 1.0))
+        register(light, "Lair_Light_%d" % i, "Quarry")
 
 
 def build_cliff():
@@ -624,8 +770,6 @@ def build_markers():
     # точки взаимодействия квеста: (имя, x, y, пол, размеры)
     for label, x, y, z, size in (
             ("Note_1_Ledge", -1400, -2900, LEDGE_Z, (40, 30, 10)),   # записки рудокопов
-            ("Note_2_Works", -1200, -4600, 0, (40, 30, 10)),
-            ("Note_3_Gallery", 0, -4550, 0, (40, 30, 10)),
             ("Use_GuardCampfire", 2600, -900, 0, (80, 80, 30))):      # разведка
         box(label, "Markers", (x - size[0] / 2, x + size[0] / 2),
             (y - size[1] / 2, y + size[1] / 2), (z, z + size[2]), solid=False)
@@ -653,7 +797,7 @@ def build_trail():
 def build_traces():
     """Чем кончилась вылазка Илко: кровь от тайника до выхода и брошенная сумка."""
     blood = unreal.load_asset("/Game/Greybox/M_Creature")
-    drops = ((1950, -5450), (1700, -5500), (1400, -5640), (1000, -5700), (660, -5660),
+    drops = ((1500, -5350), (1300, -5550), (1150, -5650), (900, -5650), (660, -5660),
              (300, -5700), (-300, -5720), (-800, -5690), (-1150, -5550), (-1150, -5300))
     for i, (x, y) in enumerate(drops, 1):
         size = 25 + (i * 17) % 30
@@ -685,8 +829,8 @@ def build_campfire():
 
 
 def build_village_well():
-    """Деревенский колодец: высох сам."""
-    x, y = -2900, 650
+    """Деревенский колодец посреди двора: высох сам."""
+    x, y = -5900, 2600
     mesh("VillageWell_Ring", "Village", cylinder, (x, y, 45), (220, 220, 90))
     for i, dx in enumerate((-100, 100), 1):
         box("VillageWell_Post_%d" % i, "Village", (x + dx - 8, x + dx + 8), (y - 8, y + 8),
@@ -696,8 +840,9 @@ def build_village_well():
 
 
 def build_herbalist():
-    """Дом травника за колодцем: дверь к мосту, склянка на дальней полке."""
-    for label, x, y, z in (
+    """Дом травника за рощей: тропа из деревни, склянка на дальней полке."""
+    dx, dy = -2880, 4050
+    for label, (x0, x1), (y0, y1), z in (
             ("Back", (-3920, -3900), (950, 1350), (0, 260)),
             ("Side_L", (-3900, -3520), (950, 970), (0, 260)),
             ("Side_R", (-3900, -3520), (1330, 1350), (0, 260)),
@@ -706,7 +851,91 @@ def build_herbalist():
             ("Lintel", (-3540, -3520), (1090, 1210), (210, 260)),
             ("Shelf", (-3900, -3840), (1070, 1230), (110, 120)),
             ("Bed", (-3800, -3620), (970, 1060), (0, 45))):
-        box("Herbalist_" + label, "Village", x, y, z)
+        box("Herbalist_" + label, "Village", (x0 + dx, x1 + dx), (y0 + dy, y1 + dy), z)
+
+
+def strip(label, a, b, width, color=None):
+    """Полоса дороги по земле из точки a в точку b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    actor = mesh(label, "Village", cube, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 1),
+                 (math.hypot(dx, dy) + width / 5, width, 2),
+                 unreal.Rotator(pitch=0, yaw=math.degrees(math.atan2(dy, dx)), roll=0),
+                 solid=False)
+    actor.static_mesh_component.set_material(0, color or wood_material())
+
+
+def bezier(a, c, b, steps=14):
+    """Точки плавной дуги из a в b, тянущейся к c."""
+    return [tuple((1 - t) ** 2 * p + 2 * (1 - t) * t * q + t ** 2 * r for p, q, r in zip(a, c, b))
+            for t in (i / steps for i in range(steps + 1))]
+
+
+def road(label, points, width):
+    for i, (a, b) in enumerate(zip(points, points[1:]), 1):
+        strip("%s_%02d" % (label, i), a, b, width)
+
+
+def build_village_houses():
+    """Деревня в стороне от дороги: развилка, съезд и дома вокруг двора с колодцем."""
+    # основная дорога: от моста прямо, в конце уходит вправо
+    road("Road_Main", ((-2000, 0), (-5800, 0)), 320)
+    road("Road_Bend", bezier((-5800, 0), (-7200, 0), (-7900, -1900)), 320)
+    # съезд в деревню: плавно отделяется влево
+    road("Road_Turn", bezier((-3900, 0), (-5750, 0), (-5900, 2150)), 240)
+    box("Signpost_Post", "Village", (-4020, -3990), (330, 360), (0, 210))
+    box("Signpost_Arm", "Village", (-4005, -3991), (350, 470), (170, 205), solid=False)
+
+    # (номер, центр x, центр y, куда смотрит дверь по Y)
+    houses = ((1, -5300, 3300, -1), (2, -6100, 3500, -1), (3, -5250, 1900, 1),
+              (4, -6550, 1750, 1), (5, -7000, 2150, 1), (6, -7450, 2650, 1))
+    for n, x, y, face in houses:
+        name = "House_%d" % n
+        box(name + "_Walls", "Village", (x - 210, x + 210), (y - 170, y + 170), (0, 260))
+        for side, dy in (("L", -200), ("R", 200)):
+            ramp("%s_Roof_%s" % (name, side), "Village",
+                 (x, y + dy, 250), (x, y, 400), 470, thick=20)
+        front = y + face * 170
+        box(name + "_Door", "Village", (x - 55, x + 55), (front - 6, front + 6), (0, 210),
+            solid=False)
+        box(name + "_Window", "Village", (x + 100, x + 170), (front - 5, front + 5), (110, 170),
+            solid=False)
+    for i, (x0, x1, y) in enumerate(((-5100, -4850, 2900), (-5850, -5550, 3200),
+                                     (-5750, -5500, 2000), (-6650, -6350, 2200)), 1):
+        box("Fence_%d_Rail" % i, "Village", (x0, x1), (y - 5, y + 5), (70, 85), solid=False)
+        for j, px in enumerate((x0, (x0 + x1) // 2, x1), 1):
+            box("Fence_%d_Post_%d" % (i, j), "Village", (px - 7, px + 7), (y - 7, y + 7), (0, 95),
+                solid=False)
+    for i, (x, y) in enumerate(((-5600, 2400), (-6400, 2900)), 1):
+        box("Trough_%d" % i, "Village", (x - 90, x + 90), (y - 30, y + 30), (0, 45))
+    # деревья между дорогой и деревней: с моста дворы видны не сразу
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    for i, (x, y) in enumerate(((-5000, 800), (-4700, 1400), (-4850, 2100), (-6300, 650),
+                                (-6700, 900), (-7300, 1300), (-4500, 650), (-7900, 1900)), 1):
+        mesh("Village_Trunk_%d" % i, "Village", cylinder, (x, y, 150), (40, 40, 300))
+        mesh("Village_Crown_%d" % i, "Village", sphere, (x, y, 380),
+             (260 + i * 13 % 90, 260, 240), solid=False)
+
+
+PATH_HERB = ((-6050, 2650), (-6650, 3150), (-6850, 3900), (-6300, 4500), (-6150, 5200), (-6390, 5200))
+
+
+def build_grove():
+    """Роща между деревней и домом травника, тропа сквозь неё."""
+    for i, (a, b) in enumerate(zip(PATH_HERB, PATH_HERB[1:]), 1):
+        strip("Path_Herb_%d" % i, a, b, 130)
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    n = 0
+    for row, y in enumerate(range(3850, 6400, 300)):
+        for col, x in enumerate(range(-8450, -5050, 320)):
+            x += (row * 137 + col * 61) % 160 - 80
+            jy = y + (row * 53 + col * 97) % 150 - 75
+            if near_line(x, jy, PATH_HERB, 250) or math.hypot(x + 6600, jy - 5200) < 560:
+                continue
+            n += 1
+            height = 320 + (n * 37) % 160
+            mesh("Grove_Trunk_%d" % n, "Grove", cylinder, (x, jy, height / 2), (45, 45, height))
+            mesh("Grove_Crown_%d" % n, "Grove", sphere, (x, jy, height + 90),
+                 (260 + n * 13 % 110, 270, 260), solid=False)
 
 
 def build_forest_bells():
@@ -731,8 +960,8 @@ def build_cliff_exit():
     box("Rope_Torn", "Quarry", (2462, 2470), (-6056, -6044), (330, 490), solid=False)
     box("Rope_Fallen", "Quarry", (2520, 2680), (-6080, -6060), (0, 8), solid=False)
     box("Rope_Coil", "Quarry", (2500, 2560), (-6090, -6030), (0, 16), solid=False)
-    box("Chest_Box", "Quarry", (2270, 2340), (-5500, -5400), (0, 60))      # сундук в лёжке
-    box("Chest_Lid", "Quarry", (2265, 2345), (-5505, -5395), (60, 75))
+    box("Chest_Box", "Quarry", (2280, 2350), (-5600, -5500), (-DEPTH, 60 - DEPTH))  # сундук
+    box("Chest_Lid", "Quarry", (2275, 2355), (-5605, -5495), (60 - DEPTH, 75 - DEPTH))
     sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
     mesh("Merc_Helmet", "Quarry", sphere, (2600, -5960, 10), (45, 45, 35), solid=False)
     for i, y in enumerate((-6180, -6140, -5940), 1):
@@ -758,6 +987,7 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_massif()
     build_boulders()
     build_quarry()
+    build_mine_wood()
     build_water()
     build_cliff()
     build_spur()
@@ -773,6 +1003,8 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_campfire()
     build_village_well()
     build_herbalist()
+    build_village_houses()
+    build_grove()
     build_forest_bells()
     build_cliff_exit()
     build_trail()

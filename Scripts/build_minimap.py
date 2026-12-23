@@ -12,7 +12,7 @@ import zlib
 import unreal
 
 # Мир -> картинка. Те же числа стоят в WBP_Minimap: менять вместе.
-X0, Y0, SPAN = -5500.0, -8000.0, 11000.0
+X0, Y0, SPAN = -9000.0, -8000.0, 15000.0
 SIZE = 1024
 
 OUTSIDE = (52, 50, 44)
@@ -26,6 +26,8 @@ FOLDER_COLOR = {
     "Downstream": (84, 108, 70),
     "Forest": (70, 98, 58),
     "Company": (130, 110, 88),
+    "Village": (122, 92, 66),
+    "Grove": (70, 98, 58),
 }
 WATER = (66, 108, 120)
 MINE_FLOOR = (168, 150, 118)
@@ -160,9 +162,14 @@ def build():
         elif folder in ("Rock", "Quarry") and low <= 100 <= high:
             fill(mine, polygon, MINE_WALL)
 
+    # логово лежит ниже: отдельная картинка, когда герой внизу
+    lair = [OUTSIDE] * (SIZE * SIZE)
+    for x0, x1, y0, y1 in ((700, 1100, -5500, -4800), (700, 1400, -5900, -5500), (1400, 2400, -6100, -5000)):
+        fill(lair, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], MINE_FLOOR)
+
     out_dir = os.path.join(unreal.Paths.project_saved_dir(), "Minimap")
     os.makedirs(out_dir, exist_ok=True)
-    for name, pixels in (("T_Map", world), ("T_MapMine", mine)):
+    for name, pixels in (("T_Map", world), ("T_MapMine", mine), ("T_MapLair", lair)):
         path = os.path.abspath(os.path.join(out_dir, name + ".png"))
         write_png(path, inked(pixels))
         import_texture(path, name)
