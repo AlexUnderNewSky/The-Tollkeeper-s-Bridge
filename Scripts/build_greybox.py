@@ -396,6 +396,22 @@ def build_quarry():
 
 
 
+def dirt_material():
+    path = "/Game/Greybox/M_Dirt_Greybox"
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    material = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+        "M_Dirt_Greybox", "/Game/Greybox", unreal.Material, unreal.MaterialFactoryNew())
+    color = unreal.MaterialEditingLibrary.create_material_expression(
+        material, unreal.MaterialExpressionConstant3Vector, -300, 0)
+    color.set_editor_property("constant", unreal.LinearColor(0.07, 0.05, 0.035, 1))
+    unreal.MaterialEditingLibrary.connect_material_property(
+        color, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    unreal.MaterialEditingLibrary.recompile_material(material)
+    unreal.EditorAssetLibrary.save_asset(path)
+    return material
+
+
 def wood_material():
     path = "/Game/Greybox/M_Wood_Greybox"
     if unreal.EditorAssetLibrary.does_asset_exist(path):
@@ -447,6 +463,8 @@ def build_mine_wood():
         for y in range(y0, y1, 300):
             for side, x, edge in (("W", x0, x0 - CELL), ("E", x1 - 8, x1)):
                 end = min(y + 300, y1)
+                if name == "Adit" and side == "W":
+                    continue          # здесь вход с улицы
                 if (y // 300) % 2 == 0 and not any((edge, c) in opened for c in range(y, end, CELL)):
                     index += 1
                     plank_wall("Plank_%02d%s" % (index, side), x, x + 8, y + 10, end - 10, floor)
@@ -861,7 +879,7 @@ def strip(label, a, b, width, color=None):
                  (math.hypot(dx, dy) + width / 5, width, 2),
                  unreal.Rotator(pitch=0, yaw=math.degrees(math.atan2(dy, dx)), roll=0),
                  solid=False)
-    actor.static_mesh_component.set_material(0, color or wood_material())
+    actor.static_mesh_component.set_material(0, color or dirt_material())
 
 
 def bezier(a, c, b, steps=14):
