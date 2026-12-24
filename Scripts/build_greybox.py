@@ -780,8 +780,8 @@ def build_camp_screen():
 def build_markers():
     # герой приходит с телегой со стороны заставы (+X), деревня за мостом
     marker("NPC_Varga", 2150, 150, 0)
-    marker("Enemy_Guard_1", 2570, 410, 0, height=130)   # сидят у костра
-    marker("Enemy_Guard_2", 2740, 500, 0, height=130)
+    marker("Enemy_Guard_1", 4260, 220, 0, height=130)   # сидят у костра
+    marker("Enemy_Guard_2", 4430, 310, 0, height=130)
     box("Cart", "Markers", (2025, 2275), (-550, -350), (0, 150), solid=False)
     box("Checkpoint_Barrier", "Markers", (2020, 2050), (-300, 300), (0, 200), solid=False)
 
@@ -836,14 +836,41 @@ def build_post():
 
 def build_campfire():
     """Костёр заставы: сюда садятся стражники, отсюда слышен их разговор."""
-    mesh("Campfire_Ring", "Post", cylinder, (2660, 440, 6), (110, 110, 12), solid=False)
+    mesh("Campfire_Ring", "Post", cylinder, (4350, 250, 6), (110, 110, 12), solid=False)
     for i, yaw in enumerate((20, 80, 140), 1):
-        mesh("Campfire_Log_%d" % i, "Post", cube, (2660, 440, 20), (80, 14, 14),
+        mesh("Campfire_Log_%d" % i, "Post", cube, (4350, 250, 20), (80, 14, 14),
              unreal.Rotator(pitch=0, yaw=yaw, roll=0), solid=False)
-    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(2660, 440, 90))
+    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(4350, 250, 90))
     light.point_light_component.set_light_color(unreal.LinearColor(1.0, 0.45, 0.1, 1.0))
     light.point_light_component.set_intensity(12.0)
     register(light, "Campfire_Light", "Post")
+
+
+def build_camp_grove():
+    """Ельник вокруг костра стражи: подслушивать идут в лес, вход на поляну со стороны дороги."""
+    sphere = unreal.load_asset("/Engine/BasicShapes/Sphere")
+    cx, cy = 4350, 250
+    trees = bushes = 0
+    for ring, (radius, count) in enumerate(((430, 14), (580, 18), (720, 20))):
+        for i in range(count):
+            angle = math.radians(i * 360.0 / count + ring * 11 + (i * 37) % 9)
+            r = radius + (i * 53 + ring * 29) % 50 - 25
+            x, y = cx + r * math.cos(angle), cy + r * math.sin(angle)
+            # проход с запада, дорога телеги и ельник лагеря свободны
+            if (x < cx and abs(y - cy) < 150) or y < -300 or y > 760 or x > 4960:
+                continue
+            trees += 1
+            width = 40 + (trees * 17) % 30
+            height = 340 + (trees * 73) % 200
+            mesh("Camp_Grove_Trunk_%02d" % trees, "Forest", cylinder, (x, y, height / 2),
+                 (width, width, height))
+            mesh("Camp_Grove_Crown_%02d" % trees, "Forest", sphere, (x, y, height + 60),
+                 (210 + trees * 13 % 90, 220, 230), solid=False)
+    for x, y in ((3830, 20), (3790, 470), (3960, -120), (3930, 620), (3640, 420)):
+        bushes += 1
+        width = 120 + (bushes * 29) % 90
+        mesh("Camp_Grove_Bush_%d" % bushes, "Forest", sphere, (x, y, width * 0.25),
+             (width, width, width * 0.7), solid=False)
 
 
 def build_village_well():
@@ -1019,7 +1046,8 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_markers()
     build_post()
     build_campfire()
-    build_village_well()
+    build_camp_grove()
+    # build_village_well()  # removed: the only well is the guards' one
     build_herbalist()
     build_village_houses()
     build_grove()
