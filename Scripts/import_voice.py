@@ -1,4 +1,7 @@
-"""Импорт озвучки: шумоподавление и усиление.
+"""Импорт озвучки: только громкость и подключение.
+
+Шумоподавление и прочая чистка делаются заранее в Audacity; скрипт отрезает
+только то, что до первого слова.
 
 1. Положить исходные файлы (wav или mp3) в Saved/Voice/in. Имя = строка таблицы.
 2. Tools -> Execute Python Script -> import_voice.py.
@@ -8,7 +11,6 @@
 повторный запуск не накладывает обработку дважды.
 """
 import array
-import cmath
 import math
 import os
 import wave
@@ -17,14 +19,12 @@ import unreal
 
 # прибавка в dB сверх выровненного файла; менять здесь и запускать скрипт снова
 BOOST = {
-    "Thought": -21.0,  # про себя
+    "Thought": -10.0,  # про себя
     "Dialogue": -19.0, # разговор
     "Shout": -16.0,    # крик
 }
 SPEECH = -21.0         # общая громкость речи до прибавки
 CEILING = -1.0         # пики выше этого мягко прижимаются
-NOISE_REDUCTION = 2.0  # насколько смело вычитать шум (0 - не трогать)
-NOISE_FLOOR = 0.1      # сильнее чем на 20 dB не глушить, иначе голос булькает
 
 AUDIO = "/Game/Audio"
 CHARACTER = "/Game/ThirdPerson/Blueprints/BP_ThirdPersonCharacter.BP_ThirdPersonCharacter_C"
@@ -59,67 +59,6 @@ def limit(x, ceiling):
     return math.copysign(over, x)
 
 
-def fft(values, twiddles):
-    n = len(values)
-    out = list(values)
-    j = 0
-    for i in range(1, n):
-        bit = n >> 1
-        while j & bit:
-            j ^= bit
-            bit >>= 1
-        j |= bit
-        if i < j:
-            out[i], out[j] = out[j], out[i]
-    size = 2
-    while size <= n:
-        half, step = size // 2, n // size
-        for start in range(0, n, size):
-            for k in range(half):
-                a = out[start + k]
-                b = out[start + k + half] * twiddles[k * step]
-                out[start + k] = a + b
-                out[start + k + half] = a - b
-        size *= 2
-    return out
-
-
-def denoise(signal, size=2048, hop=512):
-    """Спектральное вычитание: шум берётся из самых тихих кусков записи."""
-    window = [0.5 - 0.5 * math.cos(2 * math.pi * i / size) for i in range(size)]
-    forward = [cmath.exp(-2j * math.pi * k / size) for k in range(size // 2)]
-    backward = [t.conjugate() for t in forward]
-    padded = [0.0] * size + signal + [0.0] * size
-    frames = [fft([padded[i + k] * window[k] for k in range(size)], forward)
-              for i in range(0, len(padded) - size, hop)]
-    bins = size // 2 + 1
-    mags = [[abs(f[k]) for k in range(bins)] for f in frames]
-    energy = [sum(m * m for m in frame) for frame in mags]
-    real = sorted((e, i) for i, e in enumerate(energy) if e > 1e-12)
-    quiet = [i for _e, i in real[:max(4, len(real) // 10)]]
-    noise = [sum(mags[i][k] for i in quiet) / len(quiet) for k in range(bins)]
-
-    out = [0.0] * len(padded)
-    weight = [0.0] * len(padded)
-    previous = [1.0] * bins
-    for index, frame in enumerate(frames):
-        gains = []
-        for k in range(bins):
-            g = max(NOISE_FLOOR, 1 - NOISE_REDUCTION * noise[k] / (mags[index][k] + 1e-12))
-            # громкость открывается сразу, закрывается плавно
-            g = max(g, previous[k] * 0.6)
-            gains.append(g)
-        previous = gains
-        full = [frame[k] * gains[k if k < bins else size - k] for k in range(size)]
-        back = fft(full, backward)
-        start = index * hop
-        for k in range(size):
-            out[start + k] += back[k].real / size * window[k]
-            weight[start + k] += window[k] ** 2
-    return [out[i] / weight[i] if weight[i] > 1e-6 else 0.0
-            for i in range(size, size + len(signal))]
-
-
 def trim(signal, rate):
     """Отрезает всё до первого слова (щелчки, вдохи). Конец не трогает:
     тихие последние слоги легко принять за тишину."""
@@ -139,11 +78,6 @@ def trim(signal, rate):
     return cut
 
 
-def to_peak(signal, ceiling):
-    peak = max(map(abs, signal)) or 1.0
-    return [v * ceiling / peak for v in signal]
-
-
 def measure(signal, rate):
     samples = [v * 32768.0 for v in signal]
     return speech_level(samples, int(rate * 0.05))
@@ -159,7 +93,7 @@ def process_wav(source, target, boost):
     signal = [v / 32768.0 for v in samples]
     before = measure(signal, rate)
     ceiling = 10 ** (CEILING / 20)
-    signal = trim(to_peak(denoise(signal), ceiling), rate)
+    signal = trim(signal, rate)
     # все реплики приводятся к одной громкости речи, BOOST отсчитывается от неё
     match = 10 ** ((SPEECH - measure(signal, rate)) / 20)
     signal = [limit(v * match, ceiling) for v in signal]
