@@ -826,6 +826,83 @@ def build_traces():
     box("Ilko_Bag", "Trail", (-340, -270), (-5990, -5940), (0, 40), solid=False)
 
 
+def build_patrol():
+    """След от норы на юг и место, где тварь настигла патруль Варги."""
+    blood = unreal.load_asset("/Game/Greybox/M_Creature")
+    wood = unreal.load_asset("/Game/Greybox/M_Wood_Greybox")
+    iron = unreal.load_asset("/Game/Greybox/MI_Hero_Metal")
+
+    def part(label, asset, center, size, material, pitch=0, yaw=0, roll=0):
+        actor = mesh(label, "Trail", asset, center, size,
+                     unreal.Rotator(pitch=pitch, yaw=yaw, roll=roll), solid=False)
+        if material:
+            actor.static_mesh_component.set_material(0, material)
+        return actor
+
+    # борозда: тело волокли, поэтому две полосы и капли между ними
+    path = ((2640, -6160), (2720, -6550), (2800, -6950), (2830, -7350),
+            (2870, -7750), (2950, -8100), (3080, -8380))
+    n = 0
+    for (x0, y0), (x1, y1) in zip(path, path[1:]):
+        yaw = math.degrees(math.atan2(y1 - y0, x1 - x0))
+        length = math.hypot(x1 - x0, y1 - y0)
+        steps = int(length // 130)
+        for i in range(steps):
+            n += 1
+            t = (i + 0.5) / steps
+            x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+            side = 22 if n % 2 else -22
+            part("Massacre_Drag_%02d" % n, cube, (x - side * 0.3, y + (n % 3 - 1) * 9, 1),
+                 (100 - (n * 13) % 35, 16, 2), blood, yaw=yaw + (n % 5 - 2) * 4)
+            part("Massacre_Drop_%02d" % n, cylinder, (x + side, y + 30, 1),
+                 (18 + (n * 17) % 22, 18 + (n * 7) % 20, 2), blood)
+
+    for i, (x, y, size) in enumerate(((3090, -8500, 190), (3290, -8330, 150),
+                                      (3200, -8440, 90)), 1):
+        part("Massacre_Pool_%d" % i, cylinder, (x, y, 2), (size, size * 0.75, 2), blood, yaw=i * 50)
+
+    for i, (skin, x, y, yaw, roll) in enumerate(((3, 3060, -8520, 35, 90),
+                                                (2, 3330, -8300, 200, -90)), 1):
+        asset = unreal.load_asset("/Game/Knight2/Mesh/Full/SK_Knight2_skin_%d" % skin)
+        if not asset:   # пак из Fab не лежит в репозитории
+            part("Massacre_Body_%d" % i, cylinder, (x, y, 30), (60, 60, 170), None, roll=roll, yaw=yaw)
+            continue
+        body = actors.spawn_actor_from_class(
+            unreal.SkeletalMeshActor, unreal.Vector(x, y, 18),
+            unreal.Rotator(pitch=0, yaw=yaw, roll=roll))
+        body.skeletal_mesh_component.set_skinned_asset_and_update(asset)
+        register(body, "Massacre_Body_%d" % i, "Trail")
+        if skin == 2:   # тело этого набора без одежды: надеваем части
+            for name in ("hauberk_short", "belt_1", "strap_1"):
+                extra = actors.spawn_actor_from_class(
+                    unreal.SkeletalMeshActor, unreal.Vector(x, y, 18),
+                    unreal.Rotator(pitch=0, yaw=yaw, roll=roll))
+                extra.skeletal_mesh_component.set_skinned_asset_and_update(
+                    unreal.load_asset("/Game/Knight2/Mesh/Parts/SK_%s" % name))
+                register(extra, "Massacre_Body_%d_%s" % (i, name), "Trail")
+
+    # мечи и щит лежат там, где выпали из рук
+    for i, (x, y, yaw) in enumerate(((2990, -8350, 25), (3400, -8450, 110)), 1):
+        turn = math.radians(yaw)
+        part("Massacre_Blade_%d" % i, cube, (x, y, 4), (90, 7, 3), iron, yaw=yaw)
+        hx, hy = x - 55 * math.cos(turn), y - 55 * math.sin(turn)
+        part("Massacre_Grip_%d" % i, cube, (hx, hy, 5), (26, 6, 5), wood, yaw=yaw)
+        gx, gy = x - 43 * math.cos(turn), y - 43 * math.sin(turn)
+        part("Massacre_Guard_%d" % i, cube, (gx, gy, 5), (6, 30, 6), iron, yaw=yaw)
+    shield = unreal.load_asset("/Game/Knight2/Mesh/Weapon_shield/SM_shield")
+    if shield:
+        actor = actors.spawn_actor_from_object(shield, unreal.Vector(3150, -8240, 8),
+                                               unreal.Rotator(pitch=0, yaw=60, roll=90))
+        register(actor, "Massacre_Shield", "Trail")
+    # опрокинутый фонарь ещё тлеет: его видно с тропы
+    part("Massacre_Lantern", cylinder, (3220, -8580, 12), (22, 22, 34), wood, roll=90, yaw=20)
+    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(3220, -8540, 60))
+    light.point_light_component.set_light_color(unreal.LinearColor(1.0, 0.4, 0.12, 1.0))
+    light.point_light_component.set_intensity(8.0)
+    light.point_light_component.set_attenuation_radius(700.0)
+    register(light, "Massacre_Light", "Trail")
+
+
 def build_post():
     """Застава на своём берегу: меловая доска у моста."""
     # меловая доска у въезда на мост
@@ -873,48 +950,53 @@ def build_camp_grove():
              (width, width, width * 0.7), solid=False)
 
 
-def build_seal_door():
-    """Замурованная дверь над спуском в логово: печать расколота, за ней спала тварь."""
+def build_den():
+    """Логово за дверью: здесь тварь лежала под печатью, пока дверь не открыли."""
     wood = unreal.load_asset("/Game/Greybox/M_Wood_Greybox")
     iron = unreal.load_asset("/Game/Greybox/MI_Hero_Metal")
     wax = unreal.load_asset("/Game/Greybox/MI_SealWax")
 
-    def part(label, asset, center, size, material, pitch=0, yaw=0, roll=0):
+    # в западной стене зала прорубаем коридор: одну глыбу заменяем на куски вокруг него
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if label == "Rock_Base_06" or label.startswith("Plank_23W_"):
+            actors.destroy_actor(actor)
+    for label, x, y, z in (("Far", (-1300, -200), (-6300, -3400), (-700, 0)),
+                           ("North", (-200, 700), (-5650, -3400), (-700, 0)),
+                           ("South", (-200, 700), (-6300, -5850), (-700, 0)),
+                           ("Floor", (-200, 700), (-5850, -5650), (-700, -350)),
+                           ("Roof", (-200, 700), (-5850, -5650), (-80, 0))):
+        box("Den_Rock_" + label, "Quarry", x, y, z)
+
+    def part(label, asset, center, size, material, pitch=0, yaw=0, roll=0, solid=False):
         actor = mesh(label, "Quarry", asset, center, size,
-                     unreal.Rotator(pitch=pitch, yaw=yaw, roll=roll), solid=False)
+                     unreal.Rotator(pitch=pitch, yaw=yaw, roll=roll), solid=solid)
         actor.static_mesh_component.set_material(0, material)
+        actor.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
         return actor
 
-    y = -4810
-    for side, x in (("L", 718), ("R", 1082)):
-        part("Seal_Post_%s" % side, cube, (x, y, 150), (36, 44, 300), wood)
-    part("Seal_Lintel", cube, (900, y, 318), (400, 50, 36), wood)
-    # обе створки распахнуты к входящему
-    for side, x, yaw, roll in (("L", 752, -12, 0), ("R", 1048, 14, 0)):
-        cy = y + 100
-        part("Seal_Leaf_%s" % side, cube, (x, cy, 145), (14, 170, 270), wood, yaw=yaw)
-        inner = 1 if side == "L" else -1
-        turn = math.radians(yaw)
-
-        def on_leaf(out, along, z, yaw=yaw, x=x, cy=cy, turn=turn, inner=inner):
-            """Точка на внутренней стороне створки с учётом её поворота."""
-            dx = inner * out
-            return (x + dx * math.cos(turn) - along * math.sin(turn),
-                    cy + dx * math.sin(turn) + along * math.cos(turn), z)
-
-        for i, z in enumerate((55, 235), 1):
-            part("Seal_Band_%s%d" % (side, i), cube, on_leaf(10, 0, z), (6, 176, 22), iron,
-                 yaw=yaw)
-        # по половине печати на каждой створке: сургучный диск с выбитым знаком
-        part("Seal_Wax_%s" % side, cylinder, on_leaf(13, 40, 160), (74, 74, 8), wax,
-             pitch=90, yaw=yaw)
-        part("Seal_Sign_%s" % side, cube, on_leaf(19, 40, 160), (4, 56, 10), iron,
-             yaw=yaw, roll=35 if side == "L" else -40)
-    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(900, y + 170, 250))
-    light.point_light_component.set_light_color(unreal.LinearColor(1.0, 0.55, 0.25, 1.0))
-    light.point_light_component.set_intensity(6.0)
-    light.point_light_component.set_attenuation_radius(600.0)
-    register(light, "Seal_Light", "Quarry")
+    for side, y in (("L", -5856), ("R", -5644)):
+        part("Den_Post_%s" % side, cube, (706, y, -215), (24, 24, 270), wood)
+    part("Den_Lintel", cube, (706, -5750, -66), (24, 240, 28), wood)
+    # две створки закрыты; по половине расколотой печати на каждой
+    for side, y, sign, roll in (("L", -5800, 1, 35), ("R", -5700, -1, -40)):
+        leaf = part("Den_Leaf_%s" % side, cube, (706, y, -216), (14, 98, 266), wood, solid=True)
+        leaf.tags = list(leaf.tags) + ["DenLeaf" + side]
+        extra = [part("Den_Band_%s%d" % (side, i), cube, (715, y, z), (5, 94, 16), iron)
+                 for i, z in enumerate((-300, -140), 1)]
+        extra.append(part("Den_Wax_" + side, cylinder, (716, y + sign * 30, -200), (44, 44, 7),
+                          wax, pitch=90))
+        extra.append(part("Den_Sign_" + side, cube, (721, y + sign * 30, -200), (4, 34, 8),
+                          iron, roll=roll))
+        for actor in extra:
+            actor.attach_to_actor(leaf, "", unreal.AttachmentRule.KEEP_WORLD,
+                                  unreal.AttachmentRule.KEEP_WORLD,
+                                  unreal.AttachmentRule.KEEP_WORLD, False)
+    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(-100, -5750, -150))
+    light.point_light_component.set_light_color(unreal.LinearColor(0.35, 0.5, 0.9, 1.0))
+    light.point_light_component.set_intensity(3.0)
+    light.point_light_component.set_attenuation_radius(500.0)
+    register(light, "Den_Light", "Quarry")
 
 
 def build_village_well():
@@ -1097,7 +1179,8 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_grove()
     build_forest_bells()
     build_cliff_exit()
-    build_seal_door()
+    build_den()
+    build_patrol()
     build_trail()
     build_traces()
     place_player_start()
