@@ -873,6 +873,50 @@ def build_camp_grove():
              (width, width, width * 0.7), solid=False)
 
 
+def build_seal_door():
+    """Замурованная дверь над спуском в логово: печать расколота, за ней спала тварь."""
+    wood = unreal.load_asset("/Game/Greybox/M_Wood_Greybox")
+    iron = unreal.load_asset("/Game/Greybox/MI_Hero_Metal")
+    wax = unreal.load_asset("/Game/Greybox/MI_SealWax")
+
+    def part(label, asset, center, size, material, pitch=0, yaw=0, roll=0):
+        actor = mesh(label, "Quarry", asset, center, size,
+                     unreal.Rotator(pitch=pitch, yaw=yaw, roll=roll), solid=False)
+        actor.static_mesh_component.set_material(0, material)
+        return actor
+
+    y = -4810
+    for side, x in (("L", 718), ("R", 1082)):
+        part("Seal_Post_%s" % side, cube, (x, y, 150), (36, 44, 300), wood)
+    part("Seal_Lintel", cube, (900, y, 318), (400, 50, 36), wood)
+    # обе створки распахнуты к входящему
+    for side, x, yaw, roll in (("L", 752, -12, 0), ("R", 1048, 14, 0)):
+        cy = y + 100
+        part("Seal_Leaf_%s" % side, cube, (x, cy, 145), (14, 170, 270), wood, yaw=yaw)
+        inner = 1 if side == "L" else -1
+        turn = math.radians(yaw)
+
+        def on_leaf(out, along, z, yaw=yaw, x=x, cy=cy, turn=turn, inner=inner):
+            """Точка на внутренней стороне створки с учётом её поворота."""
+            dx = inner * out
+            return (x + dx * math.cos(turn) - along * math.sin(turn),
+                    cy + dx * math.sin(turn) + along * math.cos(turn), z)
+
+        for i, z in enumerate((55, 235), 1):
+            part("Seal_Band_%s%d" % (side, i), cube, on_leaf(10, 0, z), (6, 176, 22), iron,
+                 yaw=yaw)
+        # по половине печати на каждой створке: сургучный диск с выбитым знаком
+        part("Seal_Wax_%s" % side, cylinder, on_leaf(13, 40, 160), (74, 74, 8), wax,
+             pitch=90, yaw=yaw)
+        part("Seal_Sign_%s" % side, cube, on_leaf(19, 40, 160), (4, 56, 10), iron,
+             yaw=yaw, roll=35 if side == "L" else -40)
+    light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(900, y + 170, 250))
+    light.point_light_component.set_light_color(unreal.LinearColor(1.0, 0.55, 0.25, 1.0))
+    light.point_light_component.set_intensity(6.0)
+    light.point_light_component.set_attenuation_radius(600.0)
+    register(light, "Seal_Light", "Quarry")
+
+
 def build_village_well():
     """Деревенский колодец посреди двора: высох сам."""
     x, y = -5900, 2600
@@ -1053,6 +1097,7 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_grove()
     build_forest_bells()
     build_cliff_exit()
+    build_seal_door()
     build_trail()
     build_traces()
     place_player_start()
