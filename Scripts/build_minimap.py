@@ -38,7 +38,7 @@ MINE_WALL = (58, 52, 46)
 # одетые объекты (Scripts/dress_level.py) красим по материалу
 MATERIAL_COLOR = {
     "MI_D_Grass": (112, 116, 76),
-    "MI_D_Dirt": (176, 146, 100),
+    "MI_D_Dirt": (176, 146, 100), "MI_D_Sand": (168, 148, 108),
     "MI_D_Rock": (108, 102, 94),
     "MI_D_Stone": (186, 164, 126),
     "MI_D_Water": WATER_COLOR,
@@ -160,6 +160,21 @@ def build():
             continue
         folder = str(actor.get_folder_path()).split("/")[-1]
         label = actor.get_actor_label()
+        comp = actor.static_mesh_component
+        # модели из пака (dress_level.py): кроны кругами, дома по невидимой коробке под ними
+        if "ElderboomVillage" in comp.static_mesh.get_path_name():
+            if "Alder" in comp.static_mesh.get_name():
+                o, e = actor.get_actor_bounds(False)
+                radius = max(e.x, e.y) * 0.45
+                polygon = [(o.x + radius * math.cos(i * math.pi / 6), o.y + radius * math.sin(i * math.pi / 6))
+                           for i in range(12)]
+                shapes.append((o.z + e.z, o.z - e.z, folder, label, (70, 98, 58), polygon))
+            continue
+        if not comp.get_editor_property("visible"):
+            if label.startswith("D_Houses"):
+                polygon, low, high = outline(actor)
+                shapes.append((high, low, folder, label, (132, 96, 72), polygon))
+            continue
         if label.startswith("Screen_Wall") or label.startswith("D_Edge") and actor.is_hidden_ed():
             continue
         material = actor.static_mesh_component.get_material(0)

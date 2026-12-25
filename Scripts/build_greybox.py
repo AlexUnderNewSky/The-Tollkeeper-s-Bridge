@@ -1019,7 +1019,7 @@ def build_village_well():
 
 def build_herbalist():
     """Дом травника за рощей: тропа из деревни, склянка на дальней полке."""
-    dx, dy = -2880, 4050
+    dx, dy = -1280, 6450
     for label, (x0, x1), (y0, y1), z in (
             ("Back", (-3920, -3900), (950, 1350), (0, 260)),
             ("Side_L", (-3900, -3520), (950, 970), (0, 260)),
@@ -1094,7 +1094,8 @@ def build_village_houses():
              (260 + i * 13 % 90, 260, 240), solid=False)
 
 
-PATH_HERB = ((-6050, 2650), (-6650, 3150), (-6850, 3900), (-6300, 4500), (-6150, 5200), (-6390, 5200))
+PATH_HERB = ((-6050, 2650), (-6650, 3150), (-7000, 4200), (-7200, 5800), (-6800, 7500), (-5900, 8400),
+             (-4600, 8300), (-4450, 7600), (-4770, 7600))
 
 
 def build_grove():
@@ -1107,7 +1108,7 @@ def build_grove():
         for col, x in enumerate(range(-8450, -5050, 320)):
             x += (row * 137 + col * 61) % 160 - 80
             jy = y + (row * 53 + col * 97) % 150 - 75
-            if near_line(x, jy, PATH_HERB, 250) or math.hypot(x + 6600, jy - 5200) < 560:
+            if near_line(x, jy, PATH_HERB, 250) or math.hypot(x + 5000, jy - 7600) < 800:
                 continue
             n += 1
             height = 320 + (n * 37) % 160

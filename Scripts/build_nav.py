@@ -12,16 +12,21 @@ for actor in actors.get_all_level_actors():
     if actor.actor_has_tag(TAG):
         actors.destroy_actor(actor)
 
-volume = actors.spawn_actor_from_class(unreal.NavMeshBoundsVolume, unreal.Vector(-1500, -500, 700))
+# брус заставы держит героя, но не должен рвать путь на миникарте: застава на дороге, а не стена
+for actor in actors.get_all_level_actors():
+    if actor.get_actor_label() == "Toll_Beam":
+        actor.static_mesh_component.set_editor_property("can_ever_affect_navigation", False)
+
+volume = actors.spawn_actor_from_class(unreal.NavMeshBoundsVolume, unreal.Vector(-1500, 0, 700))
 volume.set_actor_label("Nav_Bounds")
 volume.set_folder_path("Nav")
 volume.set_editor_property("tags", [unreal.Name(TAG)])
 # кисть объёма 200x200x200: вся карта с логовом внизу и уступом наверху
-volume.set_actor_scale3d(unreal.Vector(80, 80, 18))
+volume.set_actor_scale3d(unreal.Vector(80, 95, 18))
 # навигация не замечает смену масштаба: регистрируем заново копией
 copy = actors.duplicate_actor(volume)
 actors.destroy_actor(volume)
-copy.set_actor_location(unreal.Vector(-1500, -500, 700), False, False)
+copy.set_actor_location(unreal.Vector(-1500, 0, 700), False, False)
 copy.set_actor_label("Nav_Bounds")
 copy.set_folder_path("Nav")
 world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
