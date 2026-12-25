@@ -12,10 +12,11 @@ import zlib
 import unreal
 
 # Мир -> картинка. Те же числа стоят в WBP_Minimap: менять вместе.
-X0, Y0, SPAN = -9000.0, -8000.0, 15000.0
-SIZE = 1024
+X0, Y0, SPAN = -10450.0, -9800.0, 22500.0
+SIZE = 2048
 
 OUTSIDE = (52, 50, 44)
+WATER_COLOR = (66, 108, 120)
 FOLDER_COLOR = {
     "Banks": (150, 134, 104),
     "Bridge": (186, 160, 118),
@@ -32,6 +33,23 @@ FOLDER_COLOR = {
 WATER = (66, 108, 120)
 MINE_FLOOR = (168, 150, 118)
 MINE_WALL = (58, 52, 46)
+
+
+# одетые объекты (Scripts/dress_level.py) красим по материалу
+MATERIAL_COLOR = {
+    "MI_D_Grass": (112, 116, 76),
+    "MI_D_Dirt": (176, 146, 100),
+    "MI_D_Rock": (108, 102, 94),
+    "MI_D_Stone": (186, 164, 126),
+    "MI_D_Water": WATER_COLOR,
+    "MI_D_Fir": (58, 86, 52),
+    "MI_D_Leaf": (96, 112, 62),
+    "MI_D_Thatch": (170, 128, 70),
+    "MI_D_Plaster": (150, 112, 80),
+    "MI_D_Wood": (116, 84, 56),
+    "MI_D_Canvas": (196, 176, 136),
+    "MI_D_Charred": (52, 42, 36),
+}
 
 
 def color_of(label, folder):
@@ -137,11 +155,17 @@ def import_texture(path, name):
 def build():
     shapes = []
     for actor in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors():
-        if not (isinstance(actor, unreal.StaticMeshActor) and actor.actor_has_tag("GB_Script")):
+        if not (isinstance(actor, unreal.StaticMeshActor)
+                and (actor.actor_has_tag("GB_Script") or actor.actor_has_tag("GB_Dress"))):
             continue
         folder = str(actor.get_folder_path()).split("/")[-1]
         label = actor.get_actor_label()
-        color = color_of(label, folder)
+        if label.startswith("Screen_Wall") or label.startswith("D_Edge") and actor.is_hidden_ed():
+            continue
+        material = actor.static_mesh_component.get_material(0)
+        color = MATERIAL_COLOR.get(material.get_name() if material else "") or color_of(label, folder)
+        if "Trunk" in label or label.startswith("D_Forest") and "Bark" in (material.get_name() if material else ""):
+            color = None
         if color:
             polygon, low, high = outline(actor)
             shapes.append((high, low, folder, label, color, polygon))
