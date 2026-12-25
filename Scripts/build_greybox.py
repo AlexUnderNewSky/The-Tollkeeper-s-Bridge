@@ -815,15 +815,22 @@ def build_trail():
 def build_traces():
     """Чем кончилась вылазка Илко: кровь от тайника до выхода и брошенная сумка."""
     blood = unreal.load_asset("/Game/Greybox/M_Creature")
-    drops = ((1500, -5350), (1300, -5550), (1150, -5650), (900, -5650), (660, -5660),
-             (300, -5700), (-300, -5720), (-800, -5690), (-1150, -5550), (-1150, -5300))
+    drops = ((900, -4720), (500, -4640), (100, -4580), (-300, -4620), (-650, -4650),
+             (-950, -4740), (-1100, -4840), (-1350, -4950), (-1800, -5000), (-2350, -5060))
     for i, (x, y) in enumerate(drops, 1):
         size = 25 + (i * 17) % 30
         drop = box("Blood_%02d" % i, "Trail", (x - size, x + size), (y - size * 0.6, y + size * 0.6),
                    (0, 2), solid=False)
         if blood:
             drop.static_mesh_component.set_material(0, blood)
-    box("Ilko_Bag", "Trail", (-340, -270), (-5990, -5940), (0, 40), solid=False)
+    box("Ilko_Bag", "Trail", (-1215, -1145), (-4905, -4855), (0, 40), solid=False)
+
+
+def build_plugs():
+    """Боковой лаз убран: его устья заложены породой, чтобы не перенумеровывать скалу."""
+    for label, x, y in (("Plug_CrawlIn", (-1200, -1100), (-5320, -5200)),
+                        ("Plug_CrawlOut", (600, 700), (-5700, -5600))):
+        box(label, "Quarry", x, y, (0, 450))
 
 
 def build_patrol():
@@ -1180,6 +1187,7 @@ with unreal.ScopedEditorTransaction("Build greybox"):
     build_forest_bells()
     build_cliff_exit()
     build_den()
+    build_plugs()
     build_patrol()
     build_trail()
     build_traces()
