@@ -5,7 +5,9 @@
 Геометрию квеста (GB_Script) не двигает, только назначает материалы и меняет форму крон.
 После запуска перестроить миникарту: Scripts/build_minimap.py.
 """
+import json
 import math
+import os
 import re
 
 import unreal
@@ -24,6 +26,26 @@ CUBE = unreal.load_asset("/Engine/BasicShapes/Cube")
 CYL = unreal.load_asset("/Engine/BasicShapes/Cylinder")
 CONE = unreal.load_asset("/Engine/BasicShapes/Cone")
 BALL = unreal.load_asset("/Engine/BasicShapes/Sphere")
+
+
+# бесплатный пак ElderBoom Hollow (Fab). Лежит только локально, в репозиторий не идёт;
+# без него скрипт собирает деревню и лес из примитивов.
+PACK = "/Game/ElderboomVillage/Meshes/"
+HAS_PACK = eal.does_asset_exist(PACK + "SM_BlackAlder_Field_04")
+ALDERS = (("SM_BlackAlder_Field_04", 1151), ("SM_BlackAlder_Forest_05_PP", 1107),
+          ("SM_BlackAlder_Field_04", 1151), ("SM_BlackAlder_Forest_01", 2093))
+
+
+def pack_mesh(name):
+    return unreal.load_asset(PACK + name)
+
+
+def hide(actor, collision=True):
+    """Прячет заглушку; коллизия по умолчанию остаётся."""
+    for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+        comp.set_visibility(False)   # сохраняется вместе с уровнем, в отличие от "глазика"
+    if not collision:
+        actor.set_actor_enable_collision(False)
 
 
 def rnd(i, k=0):
@@ -106,6 +128,7 @@ def master():
 LOOK = {
     "Grass": ((0.028, 0.045, 0.012), (0.105, 0.095, 0.032), (420, 420, 420), 0.95, 0),
     "Dirt": ((0.045, 0.028, 0.015), (0.13, 0.085, 0.045), (230, 230, 230), 0.95, 0),
+    "Sand": ((0.11, 0.08, 0.045), (0.27, 0.2, 0.11), (90, 90, 90), 0.95, 0),
     "Rock": ((0.035, 0.035, 0.033), (0.15, 0.14, 0.12), (260, 260, 110), 0.9, 0),
     "Stone": ((0.07, 0.065, 0.055), (0.22, 0.2, 0.17), (90, 90, 55), 0.85, 0),
     "Wood": ((0.035, 0.019, 0.008), (0.14, 0.075, 0.03), (160, 160, 14), 0.8, 0),
@@ -233,6 +256,41 @@ class Builder:
         actor.set_editor_property("tags", [unreal.Name(TAG)])
         return actor
 
+    def prop(self, folder, name, pos, yaw=0.0, scale=(1, 1, 1), rot=None, solid=False, shadow=True, mats=()):
+        """Модель из пака со своими материалами."""
+        self.n += 1
+        actor = actors.spawn_actor_from_class(
+            unreal.StaticMeshActor, unreal.Vector(*pos), rot or unreal.Rotator(pitch=0, yaw=yaw, roll=0))
+        comp = actor.static_mesh_component
+        comp.set_static_mesh(pack_mesh(name))
+        actor.set_actor_scale3d(unreal.Vector(*scale))
+        for i, mat in enumerate(mats):
+            if mat:
+                comp.set_material(i, unreal.load_asset("/Game/ElderboomVillage/Materials/" + mat))
+        if not solid:
+            comp.set_collision_profile_name("NoCollision")
+        if not shadow:
+            comp.set_editor_property("cast_shadow", False)
+        actor.set_actor_label("D_%s_%04d" % (folder, self.n))
+        actor.set_folder_path(FOLDER + folder)
+        actor.set_editor_property("tags", [unreal.Name(TAG)])
+        return actor
+
+    def alder(self, x, y, z, height, i, far=False):
+        name, native = ALDERS[int(rnd(i, 90) * 4) % 4]
+        scale = height / native
+        self.prop("Forest", name, (x, y, z), rnd(i, 91) * 360, (scale, scale, scale), shadow=not far)
+
+    def bush(self, x, y, z, size, i):
+        """Куст: молодая ольха по пояс; без пака - шар."""
+        if HAS_PACK:
+            scale = size * 1.2 / 1151.0
+            self.prop("Bushes", "SM_BlackAlder_Field_04", (x, y, z - 10), rnd(i, 95) * 360,
+                      (scale * 1.5, scale * 1.5, scale), shadow=False)
+        else:
+            self.mesh("Bushes", BALL, (x, y, z + size * 0.2), (size, size, size * 0.65), "Leaf",
+                      solid=False, shadow=False)
+
     def box(self, folder, x, y, z, look, **kw):
         return self.mesh(folder, CUBE, [(a + b) / 2 for a, b in (x, y, z)],
                          [abs(b - a) for a, b in (x, y, z)], look, **kw)
@@ -240,6 +298,11 @@ class Builder:
     def fir(self, x, y, z, i, far=False):
         height = 520 + rnd(i, 1) * 420
         width = 230 + rnd(i, 2) * 150
+        if HAS_PACK:
+            if not far:   # ствол держит игрока, крона проходима
+                hide(self.mesh("Trunks", CYL, (x, y, z + 150), (45, 45, 300), "Bark", shadow=False))
+            self.alder(x, y, z, height * 1.05, i, far)
+            return
         self.mesh("Forest", CYL, (x, y, z + height * 0.2), (38, 38, height * 0.4), "Bark",
                   solid=not far, shadow=not far)
         for level, (rise, scale) in enumerate(((0.48, 1.0), (0.76, 0.7))):
@@ -248,8 +311,12 @@ class Builder:
 
     def stone(self, x, y, z, i, size):
         rot = unreal.Rotator(pitch=rnd(i, 3) * 30 - 15, yaw=rnd(i, 4) * 360, roll=rnd(i, 5) * 30 - 15)
-        self.mesh("Stones", BALL if rnd(i, 6) < 0.6 else CUBE, (x, y, z + size * 0.15),
-                  (size, size * (0.6 + rnd(i, 7) * 0.5), size * 0.55), "Rock", rot)
+        self.mesh("Stones", BALL, (x, y, z + size * 0.04),
+                  (size, size * (0.5 + rnd(i, 7) * 0.4), size * 0.38), "Rock", rot)
+        if HAS_PACK:   # трава у подножия прячет гладкий край
+            for k in range(3):
+                a = rnd(i, 96 + k) * 6.28
+                tuft(self, x + math.cos(a) * size * 0.45, y + math.sin(a) * size * 0.45, z, i + k)
 
 
 def clear():
@@ -312,6 +379,10 @@ def build_places(b):
     for i in range(14):
         x, y = -6900 + (i % 7) * 190, -1700 - (i // 7) * 330 + rnd(i, 40) * 50
         b.box("Graves", (x - 45, x + 45), (y - 100, y + 100), (0, 18 + rnd(i, 41) * 14), "Dirt", solid=False)
+        if HAS_PACK:
+            stone = ("SM_Mossy_Gravestone_wjuvdeuqx_lod3_Var1", 1.0) if i % 3 else ("SM_Old_Gravestone_wjuvdfeqx_lod3_Var1", 0.65)
+            b.prop("Graves", stone[0], (x, y - 112, 0), rnd(i, 92) * 16 - 8, (stone[1],) * 3)
+            continue
         b.box("Graves", (x - 6, x + 6), (y - 116, y - 104), (0, 110), "Wood", solid=False)
         b.box("Graves", (x - 32, x + 32), (y - 116, y - 104), (74, 86), "Wood", solid=False)
     # пустые поля: борозды и пугало
@@ -392,6 +463,14 @@ def ground_z(x, y):
     return z if z > -900 or y > 1500 else None
 
 
+def tuft(b, x, y, z, i):
+    if HAS_PACK:
+        size = 1.0 + rnd(i, 93) * 0.6
+        b.prop("Tufts", "SM_Grass_Clumps_rbojr_Var%d_lod1" % (1 + i % 3), (x, y, z), rnd(i, 94) * 360, (size,) * 3, shadow=False)
+    else:
+        b.mesh("Tufts", CONE, (x, y, z + 14), (55, 55, 30), "Leaf", solid=False, shadow=False)
+
+
 def build_forest(b):
     """Лес, кусты и камни везде, где пусто."""
     blocked = obstacles()
@@ -425,24 +504,35 @@ def build_forest(b):
             pick = rnd(i, 52)
             if yard or post:
                 if pick < 0.5:
-                    b.mesh("Tufts", CONE, (x, y, z + 14), (60, 60, 30), "Leaf", solid=False, shadow=False)
+                    tuft(b, x, y, z, i)
                     planted["tuft"] += 1
             elif pick < (0.36 if far else 0.45):
                 b.fir(x, y, z, i, far)
                 planted["fir"] += 1
             elif pick < 0.62:
                 size = 80 + rnd(i, 53) * 110
-                b.mesh("Bushes", BALL, (x, y, z + size * 0.2), (size, size, size * 0.65), "Leaf",
-                       solid=False, shadow=False)
+                b.bush(x, y, z, size, i)
                 planted["bush"] += 1
             elif pick < 0.69:
                 b.stone(x, y, z, i, 90 + rnd(i, 54) * 180)
                 planted["stone"] += 1
             elif pick < 0.86 and not far:
                 for k in range(3):
-                    b.mesh("Tufts", CONE, (x + rnd(i, 55 + k) * 160 - 80, y + rnd(i, 58 + k) * 160 - 80, z + 16),
-                           (46, 46, 34), "Leaf", solid=False, shadow=False)
+                    tuft(b, x + rnd(i, 55 + k) * 160 - 80, y + rnd(i, 58 + k) * 160 - 80, z, i + k)
                 planted["tuft"] += 1
+    # вокруг тропы к травнику лес гуще
+    gx = -9000
+    while gx < -3400:
+        gy = 3900
+        while gy < 11000:
+            i += 1
+            x, y = gx + rnd(i, 70) * 220, gy + rnd(i, 71) * 220
+            z = ground_z(x, y) if free(x, y) else None
+            if z is not None and rnd(i, 72) < 0.55:
+                b.fir(x, y, z, i, x < -7600)
+                planted["fir"] += 1
+            gy += 330
+        gx += 330
     return planted
 
 
@@ -461,6 +551,8 @@ def shape_trees(b):
                 actor.set_actor_scale3d(unreal.Vector(2.3, 2.3, 2.6))
         elif label.startswith("Tree_"):
             o, e = actor.get_actor_bounds(False)
+            if HAS_PACK:
+                continue
             height, index = e.z * 2, int(label.split("_")[1])
             width = 220 + rnd(index, 60) * 120
             for rise, scale in ((0.72, 1.0), (1.02, 0.68)):
@@ -489,8 +581,7 @@ def scatter_screen(b):
     for i in range(70):
         x, y = 2300 + i * 108 + rnd(i, 76) * 160, 850 + rnd(i, 77) * 850
         size = 130 + rnd(i, 78) * 150
-        b.mesh("Bushes", BALL, (x, y, size * 0.22), (size, size * 0.85, size * 0.7), "Leaf",
-               solid=False, shadow=False)
+        b.bush(x, y, 0, size, 7000 + i)
 
 
 def tidy(b):
@@ -535,6 +626,718 @@ def quest_objects(b):
                        unreal.Rotator(pitch=0, yaw=0, roll=side * 28), solid=False)
 
 
+def house(b, parts, x, y, yaw, scale):
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    for name, p, r, size, mats in parts:
+        base = unreal.Rotator(pitch=r[0], yaw=r[1], roll=r[2])
+        rot = unreal.MathLibrary.compose_rotators(base, unreal.Rotator(pitch=0, yaw=yaw, roll=0))
+        pos = (x + (p[0] * c - p[1] * s) * scale, y + (p[0] * s + p[1] * c) * scale, p[2] * scale)
+        b.prop("Houses", name, pos, scale=tuple(v * scale for v in size), rot=rot, mats=mats)
+
+
+HUT = (-5000, 7600)      # дом травника: середина, дверь смотрит по +X (к тропе)
+
+
+def herbalist_house(b, houses, found, scale):
+    """Дом травника из тех же модулей, что и деревня, но с открытой дверью: внутрь можно войти."""
+    mats = {}
+    for sample in houses.values():
+        for name, _, _, _, m in sample["parts"]:
+            mats.setdefault(name, m)
+    wall = "SM_Medieval_Modular_Wall_"
+    corner = "SM_Medieval_Modular_Corner_Wall_ueoidegdw_lod3_Var1"
+    gable = "SM_Medieval_Modular_Gable_udsreiudw_lod3_Var1"
+    beam = "SM_Worn_Wooden_Beam_tgmsdc0fa_lod3"
+    narrow = wall + "uewiaiqdw_lod3_Var1"
+    # (модель, место, (pitch, yaw, roll), масштаб) в осях дома: дверь по +Y, дом 400x400
+    plan = [(corner, (-200, 199, 0), 0, (1, 1, 1)), (corner, (200, 199, 0), -90, (1, 1, 1)),
+            (corner, (-200, -201, 0), 90, (1, 1, 1)), (corner, (200, -201, 0), 180, (1, 1, 1)),
+            (narrow, (-100, 199, 0), 0, (0.35, 1, 1)), (narrow, (65, 199, 0), 0, (0.35, 1, 1)),
+            (wall + "uewibaydw_lod3_Var1", (-200, -100, 0), 90, (1, 1, 1)),
+            (wall + "ueoqbdhdw_lod3_Var1", (200, 100, 0), -90, (1, 1, 1)),
+            (wall + "ueoqbdhdw_lod3_Var1", (100, -200, 0), 180, (1, 1, 1)),
+            (gable, (200, 0, 201), -90, (1, 1, 1)), (gable, (-200, 0, 201), 90, (1, 1, 1)),
+            (beam, (-65, 198, 88), 0, (1, 1, 0.8)), (beam, (65, 198, 88), 0, (1, 1, 0.8)),
+            (beam, (10, 198, 196), (90, 0, 0), (1, 1, 0.64)),
+            ("SM_400x200", (-220, 208, 197), (0, 0, -41), (1.1, 0.73, 1.602)),
+            ("SM_400x200", (220, -212, 197), (0, 180, -41), (1.1, 0.73, 1.602))]
+    parts = [(name, pos, rot if isinstance(rot, tuple) else (0, rot, 0), size, mats.get(name, []))
+             for name, pos, rot, size in plan]
+    x, y = HUT
+    house(b, parts, x, y, -90, scale)
+    # открытая створка: петли на левом косяке, отведена наружу
+    hinge = (x + 204 * scale, y + 65 * scale)
+    angle = math.radians(35)
+    half = 62 * scale
+    b.mesh("Herbalist", CUBE, (hinge[0] + math.cos(angle) * half, hinge[1] + math.sin(angle) * half, 96 * scale),
+           (half * 2, 7, 190 * scale), "Wood", unreal.Rotator(pitch=0, yaw=35, roll=0), solid=False)
+
+    for label, actor in found.items():
+        if label.startswith("Herbalist_") and label.split("_")[1] not in ("Shelf", "Bed"):
+            hide(actor, collision=False)
+    # невидимые стены и потолок: держат героя и камеру
+    out, inn = 200 * scale, 185 * scale
+    for bx, by, bz in (((x - out, x - inn), (y - out, y + out), (0, 300)),
+                       ((x - out, x + out), (y - out, y - inn), (0, 300)),
+                       ((x - out, x + out), (y + inn, y + out), (0, 300)),
+                       ((x + inn, x + out), (y - out, y - 65 * scale), (0, 300)),
+                       ((x + inn, x + out), (y + 65 * scale, y + out), (0, 300)),
+                       ((x - out, x + out), (y - out, y + out), (300, 320))):
+        hide(b.box("Herbalist", bx, by, bz, "Dark", shadow=False))
+
+
+def clear_trees(inside):
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        planted = actor.actor_has_tag(TAG) and label.startswith(("D_Forest_", "D_Bushes_", "D_Trunks_"))
+        if not (planted or label.startswith(("Grove_Trunk_", "Village_Trunk_"))):
+            continue
+        if not inside(actor.get_actor_location()):
+            continue
+        if planted:
+            actors.destroy_actor(actor)
+        else:
+            hide(actor, collision=False)
+
+
+def clear_path():
+    """Тропа к травнику идёт через рощу: деревья на ней не растут."""
+    strips = []
+    for actor in actors.get_all_level_actors():
+        if actor.get_actor_label().startswith("Path_Herb"):
+            at, yaw = actor.get_actor_location(), math.radians(actor.get_actor_rotation().yaw)
+            half = actor.get_actor_scale3d().x * 50
+            strips.append((at.x, at.y, math.cos(yaw), math.sin(yaw), half))
+    clear_trees(lambda p: any(abs((p.x - x) * c + (p.y - y) * s) < half + 150 and
+                              abs(-(p.x - x) * s + (p.y - y) * c) < 220 for x, y, c, s, half in strips))
+
+
+def clear_around(x, y, radius):
+    """Поляна у дома травника: деревья вплотную закрывали и дверь, и камеру."""
+    clear_trees(lambda at: math.hypot(at.x - x, at.y - y) <= radius)
+
+
+TILES = "MI_Roof_Tiles_tlmmdikg_2K"
+SLATE = "MI_Weathered_Wood_Slate_Roof_sjelciga_2K"
+# стены одной ширины взаимозаменяемы: так дома отличаются окнами (двери не меняем: без них нет входа)
+W100 = ("Wall_ueojbazdw", "Wall_uewiaiqdw")
+W200 = ("Wall_ueoqbdhdw", "Wall_uewibaydw")
+# (образец, x, y, поворот, длина, высота, крыша, сдвиг модулей, навес сбоку)
+# расстановка: между домами не меньше 2,5 м, тропы и дороги свободны
+VILLAGE = (("barn", -7750, 3450, -90, 0.90, 1.00, TILES, 0, False),
+           ("cottage", -7800, 1850, -90, 1.10, 0.95, SLATE, 1, True),
+           ("cottage", -6600, 1450, 6, 0.80, 1.08, TILES, 2, True),
+           ("barn", -4850, 1600, -10, 0.72, 0.94, SLATE, 1, False),
+           ("cottage", -5100, 3750, 172, 0.95, 1.10, TILES, 0, False))
+
+
+def swapped(name, shift):
+    for group in (W100, W200):
+        for i, key in enumerate(group):
+            if key in name:
+                return name.replace(key, group[(i + shift) % len(group)])
+    return name
+
+
+def village_house(b, houses, scale, kind, x, y, yaw, length, height, roof, shift, annex):
+    sample = houses.get(kind) or houses["cottage"]
+    mats = {}
+    for other in houses.values():
+        for name, _, _, _, m in other["parts"]:
+            mats.setdefault(name, m)
+    parts = []
+    for name, p, r, size, m in sample["parts"]:
+        if "Wall" in name:
+            name = swapped(name, shift)
+            m = mats.get(name, m)
+        if name == "SM_400x200":
+            m = [roof]
+        sx, sy, sz = size
+        if abs(r[0]) == 90:                  # коньковые балки тянутся вдоль дома
+            sz *= length
+        else:
+            sz *= height
+            if round(r[1]) % 180 == 0:       # продольные стены и скаты крыши
+                sx *= length
+        parts.append((name, (p[0] * length, p[1], p[2] * height), r, (sx, sy, sz), m))
+    if annex:   # дровяной навес у торца
+        end = sample["size"][0] * length / 2 - 10
+        parts.append(("SM_400x200", (end + 185, 160, 145), (0, -90, -68), (0.8, 0.73, 1.0), [roof]))
+        for side in (-150, 150):
+            parts.append(("SM_Worn_Wooden_Beam_tgmsdc0fa_lod3", (end + 175, side, 66), (0, 0, 0),
+                          (1, 1, 0.6), []))
+        for i, side in enumerate((-95, -20, 70)):
+            parts.append(("SM_Wooden_Barrel_uc2ichvqx_lod3", (end + 70 + i * 12, side, 0), (0, i * 40, 0),
+                          (1.6, 1.6, 1.5), []))
+    house(b, parts, x, y, yaw, scale)
+    w, d = sample["size"][0] * length * scale * 0.88, sample["size"][1] * scale * 0.82
+    hide(b.mesh("Houses", CUBE, (x, y, 150), (w, d, 300), "Dark", unreal.Rotator(pitch=0, yaw=yaw, roll=0),
+                shadow=False))
+    # где двери на фасаде (мир): туда ведут тропинки
+    c, sn = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    found = []
+    for name, p, r, size, _ in parts:
+        if "Door" in name and abs(r[1]) < 1:
+            wide = {"ueoqaewdw": 150, "ueojadodw": 200}.get(name.split("_")[-3], 300)
+            u, v = (p[0] + wide * size[0] / 2) * scale, p[1] * scale
+            found.append((x + c * u - sn * v, y + sn * u + c * v, -sn, c))
+    return found
+
+
+def village_life(b, houses, scale, doors):
+    """Тропинки к дверям и хозяйство у домов: лавки, дрова, бочки, грядки, бельё."""
+    roads, keep = [], []
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if label.startswith(("Road_", "Path_Herb")):
+            at, size = actor.get_actor_location(), actor.get_actor_scale3d()
+            yaw = math.radians(actor.get_actor_rotation().yaw)
+            for i in range(9):
+                t = (i / 8 - 0.5) * size.x * 100
+                roads.append((at.x + math.cos(yaw) * t, at.y + math.sin(yaw) * t, size.y * 50))
+        elif actor.get_class().get_name() == "BP_Villager_C":
+            route = list(actor.get_editor_property("Points"))
+            for i in range(len(route)):
+                start, step = route[i - 1], route[i] - route[i - 1]
+                for k in range(25):
+                    keep.append((start.x + step.x * k / 25, start.y + step.y * k / 25, 50))
+        elif label.startswith(("Quest_", "Fence_", "Trough_", "VillageWell", "Signpost")) or \
+                actor.get_class().get_name() in ("BP_Marta_C", "PlayerStart"):
+            at, extent = actor.get_actor_bounds(False)
+            for k in range(-4, 5):
+                keep.append((at.x + extent.x * k / 4, at.y, 40))
+
+    trails = []
+    for n, found in enumerate(doors):
+        for i, (x, y, nx, ny) in enumerate(found[:2]):
+            start = (x + nx * 30, y + ny * 30)
+            out = (x + nx * 260, y + ny * 260)
+            end = min(roads, key=lambda r: math.hypot(r[0] - out[0], r[1] - out[1]))
+            mid = ((out[0] + end[0]) / 2 + (rnd(n, i) - 0.5) * 260, (out[1] + end[1]) / 2 + (rnd(n, i + 7) - 0.5) * 260)
+            points = [start, out]
+            for k in range(1, 9):
+                t = k / 8
+                points.append(tuple((1 - t) ** 2 * out[j] + 2 * (1 - t) * t * mid[j] + t * t * end[j] for j in (0, 1)))
+            width = 95 if i == 0 else 75
+            for p, q in zip(points, points[1:]):
+                dx, dy = q[0] - p[0], q[1] - p[1]
+                length = math.hypot(dx, dy)
+                b.mesh("Trails", CUBE, ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, 0.6),
+                       (length + width / 3, width, 2), "Dirt",
+                       unreal.Rotator(pitch=0, yaw=math.degrees(math.atan2(dy, dx)), roll=0), solid=False, shadow=False)
+                trails.extend((p[0] + dx * k / 6, p[1] + dy * k / 6, width / 2) for k in range(7))
+
+    frames = []
+    for kind, x, y, yaw, length, _, _, _, annex in VILLAGE:
+        sample = houses.get(kind) or houses["cottage"]
+        frames.append((x, y, math.cos(math.radians(yaw)), math.sin(math.radians(yaw)),
+                       sample["size"][0] * length * scale / 2, sample["size"][1] * scale / 2))
+    taken = []
+
+    def free(px, py, radius):
+        if any(math.hypot(px - qx, py - qy) < radius + r for qx, qy, r in keep + trails + roads + taken):
+            return False
+        return not any(abs((px - x) * c + (py - y) * s) < w + radius * 0.6 and
+                       abs(-(px - x) * s + (py - y) * c) < d + radius * 0.6 for x, y, c, s, w, d in frames)
+
+    def spot(n, u, v, radius):
+        """Место в осях дома n (u вдоль фасада, v от центра); занято - ищет рядом."""
+        x, y, c, s, _, _ = frames[n]
+        for du, dv in ((0, 0), (90, 0), (-90, 0), (180, 0), (-180, 0), (0, 80), (90, 80), (-90, 80),
+                       (270, 0), (-270, 0), (0, 170), (180, 120), (-180, 120)):
+            uu, vv = u + du, v + (dv if v > 0 else -dv)
+            px, py = x + c * uu - s * vv, y + s * uu + c * vv
+            if free(px, py, radius):
+                taken.append((px, py, radius))
+                return px, py
+        return None
+
+    def put(n, name, u, v, turn, radius, size=1.0, z=0, roll=0, solid=True):
+        at = spot(n, u, v, radius)
+        if at:
+            b.prop("Yard", name, (at[0], at[1], z), scale=(size, size, size), solid=solid,
+                   rot=unreal.Rotator(pitch=0, yaw=VILLAGE[n][3] + turn, roll=roll))
+        return at
+
+    barrel = "SM_Wooden_Barrel_uc2ichvqx_lod3"
+    bench = "SM_Old_Wooden_Bench_udlufetqx_lod3"
+    wood = "SM_Chopped_Wood_Pile_rlCaz_lod3_Var1"
+    hay = "SM_Round_Hay_Bale_rlCay_lod3"
+    wheel = "SM_Wooden_Wheel_ugciag2ga_lod3_Var1"
+    trough = "SM_Old_Wooden_Trough_ugrxdbsfa_lod3_Var1"
+    for n, (x, y, c, s, hw, hd) in enumerate(frames):
+        front, back = hd + 45, -hd - 60
+        if n in (1, 2, 4):
+            put(n, bench, -hw * 0.45, front, 0, 80, 0.8)
+        if n in (1, 4):
+            put(n, wood, -hw - 110, 0, 90 * n, 100, 0.85)
+        if n in (0, 3):
+            for k, (du, dv) in enumerate(((-hw - 120, 40), (-hw - 130, -110), (-hw - 260, -30))):
+                put(n, hay, du, dv, 25 * k, 80, 0.75)
+            put(n, wheel, hw * 0.55, hd + 28, 0, 45, 0.9, z=62, roll=78, solid=False)
+        if n in (0, 2):
+            put(n, trough, hw * 0.35, front + 40, 90, 110, 0.75)
+        for k in range(2 + n % 2):      # бочки у дальнего угла фасада
+            put(n, barrel, hw * 0.8 + k * 55, front - 5 + (k % 2) * 35, 50 * k, 30, 1.5)
+        put(n, wood, hw * 0.3, back - 60, 25 * n, 90, 0.65)
+        for k in range(14):             # трава под стенами
+            side = front - 30 if k % 2 else back + 30
+            u = -hw + rnd(n * 20 + k, 3) * 2 * hw
+            px, py = x + c * u - s * side, y + s * u + c * side
+            if not any(math.hypot(px - qx, py - qy) < r + 20 for qx, qy, r in trails):
+                b.prop("Tufts", "SM_Grass_Clumps_rbojr_Var%d_lod1" % (1 + k % 3), (px, py, 0), rnd(k, n) * 360,
+                       (0.8 + rnd(k, n + 9) * 0.6,) * 3, shadow=False)
+
+    for n in (1, 2, 4):                 # грядки с плетнём позади дома
+        x, y, c, s, hw, hd = frames[n]
+        yaw = VILLAGE[n][3]
+        at = spot(n, -hw * 0.45, -hd - 270, 190)
+        if not at:
+            continue
+
+        def local(u, v):
+            return at[0] + c * u - s * v, at[1] + s * u + c * v
+
+        clear_trees(lambda p: math.hypot(p.x - at[0], p.y - at[1]) < 380)
+        turn = unreal.Rotator(pitch=0, yaw=yaw, roll=0)
+        for row in (-90, -30, 30, 90):
+            px, py = local(0, row)
+            b.mesh("Garden", CUBE, (px, py, 4), (270, 34, 9), "Dirt", turn, solid=False, shadow=False)
+            for k in range(9):
+                px, py = local(-120 + k * 30, row)
+                b.prop("Garden", "SM_Grass_Clumps_rbojr_Var%d_lod1" % (1 + k % 3), (px, py, 6), k * 67,
+                       (0.6, 0.6, 1.6), shadow=False)
+        for u, v, along in ((-165, -135, 0), (-165, 135, 0), (-165, -135, 90), (165, -135, 90)):
+            px, py = local(u, v)
+            b.prop("Garden", "SM_Modular_Fence_ufflaitdw_lod3_Var2", (px, py, 0), yaw + along,
+                   (1.1 if along == 0 else 0.9, 1, 0.75))
+
+    for n in (1, 4):                    # бельё на верёвке
+        x, y, c, s, hw, hd = frames[n]
+        at = spot(n, hw + 330, 40, 130) or spot(n, -hw - 330, 40, 130) or spot(n, hw * 0.4, -hd - 260, 130)
+        if not at:
+            unreal.log_warning("Одевание: у дома %d не нашлось места для белья" % n)
+            continue
+        clear_trees(lambda p: math.hypot(p.x - at[0], p.y - at[1]) < 320)
+        turn = unreal.Rotator(pitch=0, yaw=VILLAGE[n][3] + 90, roll=0)
+        ax, ay = -s, c
+        for k in (-1, 1):
+            b.box("Yard", (at[0] + ax * 130 * k - 5, at[0] + ax * 130 * k + 5),
+                  (at[1] + ay * 130 * k - 5, at[1] + ay * 130 * k + 5), (0, 185), "Wood")
+        b.mesh("Yard", CUBE, (at[0], at[1], 178), (260, 2, 2), "Dark", turn, solid=False, shadow=False)
+        for k, (shift, wide, long) in enumerate(((-75, 55, 80), (-5, 45, 60), (68, 60, 95))):
+            b.mesh("Yard", CUBE, (at[0] + ax * shift, at[1] + ay * shift, 176 - long / 2), (wide, 3, long),
+                   "Canvas", turn, solid=False)
+
+
+def clear_village(houses, scale):
+    """Деревья не должны расти сквозь дома."""
+    boxes = []
+    for kind, x, y, yaw, length, _, _, _, annex in VILLAGE:
+        sample = houses.get(kind) or houses["cottage"]
+        half_w = sample["size"][0] * length * scale / 2 + (220 if annex else 0)
+        half_d = sample["size"][1] * scale / 2
+        boxes.append((x, y, math.cos(math.radians(yaw)), math.sin(math.radians(yaw)),
+                      half_w + 180, half_d + 180))
+
+    def inside(at):
+        return any(abs((at.x - x) * c + (at.y - y) * s) < w and abs(-(at.x - x) * s + (at.y - y) * c) < d
+                   for x, y, c, s, w, d in boxes)
+
+    clear_trees(inside)
+
+
+# ---------------------------------------------------------------- хозяйство травника и каменоломня
+def fenced_beds(b, x, y, yaw):
+    """Огород с плетнём: четыре грядки."""
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+
+    def local(u, v):
+        return x + c * u - s * v, y + s * u + c * v
+
+    turn = unreal.Rotator(pitch=0, yaw=yaw, roll=0)
+    for row in (-90, -30, 30, 90):
+        px, py = local(0, row)
+        b.mesh("Garden", CUBE, (px, py, 4), (270, 34, 9), "Dirt", turn, solid=False, shadow=False)
+        for k in range(9):
+            px, py = local(-120 + k * 30, row)
+            b.prop("Garden", "SM_Grass_Clumps_rbojr_Var%d_lod1" % (1 + (k + row) % 3), (px, py, 6), k * 67,
+                   (0.6, 0.6, 1.6), shadow=False)
+    for u, v, along in ((-165, -135, 0), (-165, 135, 0), (-165, -135, 90), (165, -135, 90)):
+        px, py = local(u, v)
+        b.prop("Garden", "SM_Modular_Fence_ufflaitdw_lod3_Var2", (px, py, 0), yaw + along,
+               (1.1 if along == 0 else 0.9, 1, 0.75))
+
+
+def hut_yard(b):
+    """У травника: огороды, сушилка трав, котёл на огне, дрова, бочки, пни."""
+    x, y = HUT
+
+    def put(name, dx, dy, yaw, size=1.0, solid=True, z=0):
+        b.prop("Hut", name, (x + dx, y + dy, z), yaw, (size, size, size), solid=solid)
+
+    put("SM_Old_Wooden_Bench_udlufetqx_lod3", 275, -170, 90, 0.75)
+    for dx, dy, size in ((270, 150, 1.6), (270, 225, 1.3), (335, 195, 1.1)):
+        put("SM_Wooden_Barrel_uc2ichvqx_lod3", dx, dy, dx, size)
+    put("SM_Chopped_Wood_Pile_rlCaz_lod3_Var1", -40, 350, 90, 0.9)
+    put("SM_Chopped_Wood_Pile_rlCaz_lod3_Var1", 130, 360, 40, 0.6)
+    put("SM_Old_Wooden_Trough_ugrxdbsfa_lod3_Var1", -330, 30, 0, 0.8)
+    put("SM_Wooden_Wheel_ugciag2ga_lod3_Var1", -262, -150, 0, 0.8, False, 55)
+    fenced_beds(b, x - 60, y - 520, 0)
+    fenced_beds(b, x - 450, y + 420, 90)
+
+    # сушилка: жердь на двух столбах и пучки трав
+    for dy in (320, 640):
+        b.box("Hut", (x + 290, x + 302), (y + dy - 6, y + dy + 6), (0, 190), "Wood")
+    b.box("Hut", (x + 291, x + 301), (y + 320, y + 640), (182, 190), "Wood", solid=False)
+    for k in range(9):
+        b.prop("Hut", "SM_Grass_Clumps_rbojr_Var%d_lod1" % (1 + k % 3), (x + 296, y + 345 + k * 34, 184),
+               k * 40, (0.45, 0.45, 2.2), rot=unreal.Rotator(pitch=0, yaw=k * 40, roll=180), shadow=False)
+
+    # костёр с котлом на треноге
+    fx, fy = x + 420, y - 390
+    put("SM_Campfire_uenpfeifa_lod3_Var1", 420, -390, 0, 0.8, False)
+    for k in range(3):
+        a = k * 2.094
+        b.mesh("Hut", CYL, (fx + math.cos(a) * 38, fy + math.sin(a) * 38, 70), (6, 6, 160), "Wood",
+               unreal.Rotator(pitch=math.cos(a) * 28, yaw=0, roll=-math.sin(a) * 28), solid=False)
+    b.mesh("Hut", BALL, (fx, fy, 62), (52, 52, 44), "Iron", solid=False)
+    b.mesh("Hut", CYL, (fx, fy, 82), (44, 44, 4), "Poison", solid=False, shadow=False)
+    for dx, dy, size in ((330, -470, 46), (500, -300, 38), (-330, 250, 52)):   # пни
+        b.mesh("Hut", CYL, (x + dx, y + dy, size / 2), (size, size, size), "Bark")
+    for k in range(26):                                                        # заросли трав
+        px, py = x - 280 + rnd(k, 90) * 620, y + (-1 if k % 2 else 1) * (270 + rnd(k, 91) * 60)
+        b.prop("Hut", "SM_Grass_Clumps_rbojr_Var%d_lod1" % (1 + k % 3), (px, py, 0), k * 51,
+               (1.0, 1.0, 1.4), shadow=False)
+
+
+def timber(b):
+    """Крепь, стойки и доски из одинаковых кубов - настоящим брусом."""
+    names = ("Timber_", "Frame_", "Plank_", "Lair_Prop", "Den_Post", "Den_Lintel", "Table_", "Rail_")
+    for actor in actors.get_all_level_actors():
+        if actor.actor_has_tag(TAG) or not actor.get_actor_label().startswith(names):
+            continue
+        at, ext = actor.get_actor_bounds(False)
+        sx, sy, sz = max(ext.x * 2, 6), max(ext.y * 2, 6), max(ext.z * 2, 6)
+        if sz >= sx and sz >= sy:
+            rot, size = unreal.Rotator(), (sx / 23, sy / 22, sz / 250)
+        elif sx >= sy:
+            rot, size = unreal.Rotator(pitch=90, yaw=0, roll=0), (sz / 23, sy / 22, sx / 250)
+        else:
+            rot, size = unreal.Rotator(pitch=0, yaw=0, roll=90), (sx / 23, sz / 22, sy / 250)
+        beam = b.prop("Mine", "SM_Worn_Wooden_Beam_tgmsdc0fa_lod3", (at.x, at.y, at.z), scale=size, rot=rot)
+        middle, _ = beam.get_actor_bounds(False)
+        beam.set_actor_location(unreal.Vector(2 * at.x - middle.x, 2 * at.y - middle.y, 2 * at.z - middle.z),
+                                False, False)
+        hide(actor)
+
+
+# ходы каменоломни на уровне земли (как ROOMS в build_greybox.py)
+TUNNELS = ((-2800, -1500, -5200, -4800), (-1500, -900, -5200, -4400), (-900, 1500, -4800, -4400),
+           (-400, 400, -4400, -3600), (1100, 1900, -5900, -4800), (700, 1100, -5500, -4800),
+           (-2000, -1700, -4800, -4000), (-1700, -600, -4300, -4000), (-900, -600, -4400, -4300),
+           (-700, -200, -5400, -4800), (1700, 2800, -4800, -4400), (-2000, -1600, -5600, -5200))
+
+
+def dress_mine(b):
+    """Обвалившаяся порода вдоль стен, инструмент, вёдра и редкие фонари."""
+    def hollow(px, py):
+        return any(x0 < px < x1 and y0 < py < y1 for x0, x1, y0, y1 in TUNNELS)
+
+    i = 0
+    for x0, x1, y0, y1 in TUNNELS:
+        sides = (((x0, x1), y0, True, 1), ((x0, x1), y1, True, -1), ((y0, y1), x0, False, 1),
+                 ((y0, y1), x1, False, -1))
+        for (start, end), line, along_x, inward in sides:
+            for t in range(int(start) + 60, int(end) - 40, 130):
+                i += 1
+                px, py = (t, line) if along_x else (line, t)
+                out = (px, py - inward * 40) if along_x else (px - inward * 40, py)
+                if hollow(*out) or rnd(i, 95) < 0.25:
+                    continue
+                for k in range(1 + int(rnd(i, 96) * 3)):
+                    size = 18 + rnd(i, 97 + k) * (75 if k == 0 else 35)
+                    off = inward * (size * 0.2 + k * 16)
+                    at = (px + k * 30 - 30, py + off, size * 0.18) if along_x else (px + off, py + k * 30 - 30, size * 0.18)
+                    b.mesh("Mine", CUBE, at, (size, size * 0.8, size * 0.6), "Rock",
+                           unreal.Rotator(pitch=rnd(i, 100 + k) * 50 - 25, yaw=rnd(i, 103 + k) * 90,
+                                          roll=rnd(i, 106 + k) * 50 - 25), solid=False)
+
+    # кирки у стен и вёдра
+    for k, (px, py, yaw) in enumerate(((-1460, -4470, 0), (-1340, -4465, 0), (-640, -5370, 90), (-260, -5050, 180),
+                                       (-1960, -5560, 90), (1150, -5860, 90), (100, -4440, 0), (-2450, -5170, 90))):
+        lean = unreal.Rotator(pitch=14 if k % 2 else -12, yaw=yaw, roll=0)
+        b.mesh("Mine", CYL, (px, py, 46), (6, 6, 96), "Wood", lean, solid=False)
+        head = 92
+        for side in (-1, 1):
+            c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+            b.mesh("Mine", CUBE, (px + c * side * 17, py + s * side * 17, head - 4), (36, 6, 8), "Iron",
+                   unreal.Rotator(pitch=-side * 20, yaw=yaw, roll=0), solid=False)
+    for px, py in ((-1420, -5140), (-600, -4850), (1500, -5830), (-1800, -5540), (1830, -4470)):
+        b.prop("Mine", "SM_Wooden_Barrel_uc2ichvqx_lod3", (px, py, 0), px % 90, (0.7, 0.7, 0.55))
+    for px, py in ((-1250, -5150), (-300, -5350), (1250, -5000)):
+        b.prop("Mine", "SM_Chopped_Wood_Pile_rlCaz_lod3_Var1", (px, py, 0), py % 180, (0.45, 0.45, 0.45))
+    for px, py, yaw in ((-1240, -4440, 20), (-850, -4040, 75), (1860, -5300, 100)):
+        b.prop("Mine", "SM_Wooden_Wheel_ugciag2ga_lod3_Var1", (px, py, 42), scale=(0.6, 0.6, 0.6),
+               rot=unreal.Rotator(pitch=0, yaw=yaw, roll=72))
+
+    for px, py in ((-2300, -4812), (-1180, -5188), (-450, -5388), (500, -4412), (1888, -4900), (-1780, -5588)):
+        glass = b.mesh("Mine", CUBE, (px, py, 205), (11, 11, 16), "Canvas", solid=False, shadow=False)
+        for z, size in ((216, (16, 16, 5)), (194, (14, 14, 4))):      # крышка и донце
+            b.mesh("Mine", CUBE, (px, py, z), size, "Iron", solid=False, shadow=False)
+        glass.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_Lantern_Greybox"))
+        light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(px, py, 195))
+        comp = light.get_component_by_class(unreal.PointLightComponent)
+        comp.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
+        comp.set_intensity(7.0)
+        comp.set_light_color(unreal.LinearColor(1.0, 0.45, 0.14, 1.0))
+        comp.set_editor_property("attenuation_radius", 600.0)
+        comp.set_cast_shadows(False)
+        light.set_actor_label("D_Mine_Lamp_%d_%d" % (px, py))
+        light.set_folder_path(FOLDER + "Mine")
+        light.set_editor_property("tags", [unreal.Name(TAG)])
+
+
+# ---------------------------------------------------------------- река: утёсы и берега
+# русло ниже по течению, как в build_greybox.py
+BEND = ((0, 1500), (0, 4500), (-1500, 8500), (-3300, 12500))
+STEPS = (3000, 5000, 7000, 9000)
+STEP_DROP = 220
+
+
+def build_cliffs(b):
+    """Гора тянется вверх по реке до края карты: отвесные скалы, в обход не пройти.
+    Камни стоят только по краю, внутри один сплошной блок: лишнего не рисуем."""
+    xs = [-2600 + 500 * k for k in range(10)]
+    ys = [-6750 - 520 * k for k in range(6)]
+    i = 0
+    for row, y in enumerate(ys):
+        for col, x in enumerate(xs):
+            i += 1
+            # наружу смотрят: сторона к горе, край карты и оба бока
+            faces = [f for f, edge in (((0, 1), row == 0), ((0, -1), row == len(ys) - 1),
+                                       ((-1, 0), col == 0), ((1, 0), col == len(xs) - 1)) if edge]
+            if not faces:
+                continue
+            px, py = x + rnd(i, 50) * 240 - 120, y + rnd(i, 51) * 240 - 120
+            if px > 1500:
+                py = min(py, -6950)          # не накрыть тайный ход
+                px = min(px, 1900)           # на дальнем берегу идёт след патруля
+            tall = 1500 + rnd(i, 52) * 1300 + (500 if abs(px) < 900 else 0)
+            turn = unreal.Rotator(pitch=rnd(i, 53) * 10 - 5, yaw=rnd(i, 54) * 90, roll=rnd(i, 55) * 10 - 5)
+            b.mesh("Cliffs", CUBE, (px, py, -750 + tall / 2), (520 + rnd(i, 56) * 160, 500, tall), "Rock", turn)
+            for k, (fx, fy) in enumerate(faces):     # рваный выступ на лицевой стороне
+                size = 200 + rnd(i, 57 + k) * 260
+                b.mesh("Cliffs", CUBE, (px + fx * 240 + fy * (rnd(i, 60 + k) * 300 - 150),
+                                        py + fy * 240 + fx * (rnd(i, 61 + k) * 300 - 150),
+                                        -200 + rnd(i, 62 + k) * (tall - 400)), (size, size * 0.8, size), "Rock",
+                       unreal.Rotator(pitch=rnd(i, 64 + k) * 36 - 18, yaw=rnd(i, 66 + k) * 90,
+                                      roll=rnd(i, 68 + k) * 30 - 15), solid=False)
+    b.box("Cliffs", (-2500, 1700), (-9400, -6900), (-750, 1500), "Rock")
+    hide(b.box("Cliffs", (-2800, 2150), (Y0, -6900), (-750, 1500), "Dark", shadow=False))
+    clear_trees(lambda p: -2950 < p.x < 2350 and p.y < -6600)
+
+
+def center_x(y):
+    for (ax, ay), (bx, by) in zip(BEND, BEND[1:]):
+        if y <= by:
+            return ax + (bx - ax) * max(0, y - ay) / (by - ay)
+    return BEND[-1][0]
+
+
+def to_river(x, y):
+    """Расстояние от точки до середины русла ниже по течению."""
+    best = 9e9
+    for (ax, ay), (bx, by) in zip(BEND, BEND[1:]):
+        dx, dy = bx - ax, by - ay
+        t = max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+        best = min(best, math.hypot(x - ax - t * dx, y - ay - t * dy))
+    return best
+
+
+def bank_at(y):
+    """Где кончается берег: расстояние от середины русла (у моста 20 м, ниже уже)."""
+    return max(900, 2000 - (y - 1500) * 0.45) + min(450, max(0, y - 1500) * 0.45)
+
+
+def slab(b, a, c, width, look, yaw, folder="Shore"):
+    """Пласт берега от кромки a до кромки c."""
+    run, rise = math.hypot(c[0] - a[0], c[1] - a[1]), c[2] - a[2]
+    pitch = math.atan2(rise, run)
+    up = (-math.sin(pitch) * math.cos(math.radians(yaw)), -math.sin(pitch) * math.sin(math.radians(yaw)),
+          math.cos(pitch))
+    center = [(p + q) / 2 - u * 30 for p, q, u in zip(a, c, up)]
+    b.mesh(folder, CUBE, center, (math.hypot(run, rise), width, 60), look,
+           unreal.Rotator(pitch=math.degrees(pitch), yaw=yaw, roll=0), shadow=False)
+
+
+def stones(b, x, y, z, i):
+    for k in range(1 + i % 3):
+        size = 60 + rnd(i, 70 + k) * (190 if k == 0 else 90)
+        b.mesh("Shore", BALL if (i + k) % 3 == 0 else CUBE,
+               (x + rnd(i, 73 + k) * 260 - 130, y + rnd(i, 76 + k) * 260 - 130, z + size * 0.12),
+               (size, size * 0.75, size * 0.5), "Rock",
+               unreal.Rotator(pitch=rnd(i, 79 + k) * 30 - 15, yaw=rnd(i, 82 + k) * 180, roll=rnd(i, 85 + k) * 24 - 12))
+
+
+def build_banks(b):
+    """Вместо отвесных стен и ступенек - пологий песчаный берег с камнями."""
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if label.startswith(("Shore_", "Ramp_River", "Bend_Land", "Bend_Fall")):
+            hide(actor, collision=False)
+
+    # у моста: прямые берега
+    i = 0
+    for side in (-1, 1):
+        for k in range(12):
+            i += 1
+            y = -3300 + k * 400 + 200
+            foot = 1440
+            under = -90 if abs(y) < 500 else 0      # под мостом берег ниже настила: иначе рвётся навигация
+            slab(b, (side * 2000, y, under - 2), (side * foot, y, -350), 402, "Sand", 180 if side > 0 else 0)
+            if i % 2:
+                stones(b, side * (1660 + rnd(i, 41) * 240), y, -240 + rnd(i, 42) * 120, i)
+
+    # ниже по течению: берег идёт по изгибу реки, каждый уступ на своей высоте
+    edges = (1500,) + STEPS + (12400,)
+    for level, (y0, y1) in enumerate(zip(edges, edges[1:])):
+        drop = level * STEP_DROP
+        count = int((y1 - y0) // 400) + 1
+        ys = [y0 + (y1 - y0) * k / count for k in range(count + 1)]
+        for side in (-1, 1):
+            line = []
+            for y in ys:
+                lo, d = 0.0, 6000.0      # точное деление пополам: грубый шаг ломал берег зубцами
+                while d - lo > 1:
+                    mid = (lo + d) / 2
+                    if to_river(center_x(y) + side * mid, y) < bank_at(y):
+                        lo = mid
+                    else:
+                        d = mid
+                line.append((center_x(y) + side * d, y, side))
+            for k, ((ax, ay, _), (bx, by, _)) in enumerate(zip(line, line[1:])):
+                i += 1
+                length = math.hypot(bx - ax, by - ay)
+                nx, ny = (by - ay) / length, -(bx - ax) / length   # наружу от реки
+                if nx * side < 0:
+                    nx, ny = -nx, -ny
+                mx, my = (ax + bx) / 2, (ay + by) / 2
+                yaw = math.degrees(math.atan2(-ny, -nx))           # вниз к воде
+                reach = 680                                        # один уклон у всех: иначе пласты режутся зубцами
+                top = (mx + nx * 20, my + ny * 20, -drop + 1 - (i % 2))
+                slab(b, top, (mx - nx * reach, my - ny * reach, -drop - 350), length + 80, "Sand", yaw)
+                if side < 0 and drop:       # деревенский берег: ровно, а к воде - пологий склон без уступов
+                    out = 150 + 2 * drop + 60
+                    slab(b, (mx + nx * out, my + ny * out, -1), (mx - nx * 20, my - ny * 20, -drop - 1),
+                         length + 160, "Grass", yaw, "Land")
+                else:
+                    slab(b, (mx + nx * 460, my + ny * 460, -drop - 2), (mx, my, -drop - 2), length * 1.3,
+                         "Grass", yaw)
+                if i % 3 == 0:
+                    stones(b, mx - nx * 380, my - ny * 380, -drop - 250, i)
+        # суша за берегом клетками по 2 м
+        cy = y0 + 100
+        while cy - 100 < y1:
+            for side, top in ((-1, -1), (1, -drop - 1)):
+                start = None
+                for x in range(-9000, 10801, 200):
+                    wide = bank_at(cy) + 150 + (2 * drop if side < 0 else 0)
+                    land = x < 10600 and to_river(x + 100, cy) >= wide and (x + 100 - center_x(cy)) * side > 0
+                    if land and start is None:
+                        start = x
+                    elif not land and start is not None:
+                        b.box("Land", (start, x), (cy - 100, min(cy + 100, y1)), (-1650, top), "Grass")
+                        start = None
+            cy += 200
+        if y1 in STEPS:
+            half = bank_at(y1)
+            b.box("Banks", (center_x(y1) - half, center_x(y1) + half), (y1 - 10, y1 + 10),
+                  (-250 - drop - STEP_DROP, -250 - drop), "Water", solid=False)
+
+
+
+def clear_river():
+    """Убирает посаженное на песке и над водой."""
+    def wet(p):
+        return p.y > 1500 and to_river(p.x, p.y) < bank_at(p.y) + 150
+
+    clear_trees(wet)
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if label.startswith("River_Trunk_") and wet(actor.get_actor_location()):
+            hide(actor, collision=False)
+        elif actor.actor_has_tag(TAG) and label.startswith("D_Tufts_") and wet(actor.get_actor_location()):
+            actors.destroy_actor(actor)
+
+
+def use_pack(b):
+    """Меняет кубы, конусы и шары на модели из пака."""
+    here = os.path.dirname(unreal.Paths.convert_relative_path_to_full(unreal.Paths.get_project_file_path()))
+    with open(os.path.join(here, "Scripts", "house_parts.json")) as f:
+        houses = json.load(f)
+    found = {a.get_actor_label(): a for a in actors.get_all_level_actors() if not a.actor_has_tag(TAG)}
+
+    # деревья: ствол остаётся невидимой преградой
+    index = 0
+    for label, actor in found.items():
+        if "_Crown_" in label:
+            hide(actor, collision=False)
+        elif "_Trunk_" in label or label.startswith("Tree_"):
+            o, e = actor.get_actor_bounds(False)
+            crown = found.get(label.replace("_Trunk_", "_Crown_"))
+            top = o.z + e.z + 220
+            if crown:
+                co, ce = crown.get_actor_bounds(False)
+                top = co.z + ce.z
+            index += 1
+            hide(actor)
+            b.alder(o.x, o.y, o.z - e.z, max(450, top - (o.z - e.z)), 5000 + index,
+                    far=o.y > 4000 or abs(o.x) > 6500)
+
+    # дома деревни: (номер, x, y, дверь смотрит по Y, образец)
+    for label, actor in found.items():
+        if label.startswith("House_"):
+            hide(actor, collision=False)
+    scale = 1.15
+    doors = [village_house(b, houses, scale, *spec) for spec in VILLAGE]
+    village_life(b, houses, scale, doors)
+    herbalist_house(b, houses, found, scale)
+
+    for label, actor in found.items():
+        o, e = actor.get_actor_bounds(False)
+        if label.startswith("Fence_") and label.endswith("_Rail"):
+            hide(actor)
+            length = e.x * 2
+            b.prop("Fences", "SM_Modular_Fence_ufflaitdw_lod3_Var2", (o.x - e.x, o.y, 0), 0, (length / 301, 1, 0.8))
+        elif label.startswith("Fence_") and "_Post_" in label:
+            hide(actor, collision=False)
+        elif label.startswith("Bush_") or label.startswith("Camp_Grove_Bush"):
+            hide(actor)
+            b.bush(o.x, o.y, o.z - e.z, max(e.x, e.y) * 2, len(label) * 31 + int(o.x))
+        elif label.startswith("Barrel"):
+            hide(actor)
+            b.prop("Barrels", "SM_Wooden_Barrel_uc2ichvqx_lod3", (o.x, o.y, o.z - e.z), 0,
+                   (e.x * 2 / 41, e.y * 2 / 41, e.z * 2 / 58))
+        elif label == "VillageWell_Ring":
+            hide(actor)
+            b.prop("Well", "SM_Old_Stone_Well_ufhoagrfa_lod0_Var1", (o.x, o.y, 0), 0, (0.82, 0.82, 1.0))
+        elif label == "Quest_Well":
+            for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+                comp.set_visibility(False)
+            at = actor.get_actor_location()
+            b.prop("Well", "SM_Old_Stone_Well_ufhoagrfa_lod0_Var1", (at.x, at.y, 0), 0, (0.6, 0.6, 1.05))
+
+    # мелочи у домов и на околице
+    for name, x, y, yaw in (("SM_Round_Hay_Bale_rlCay_lod3", -6850, -600, 20), ("SM_Round_Hay_Bale_rlCay_lod3", -7050, -520, 70),
+                            ("SM_Wooden_Barrel_uc2ichvqx_lod3", 2450, -620, 0), ("SM_Campfire_uenpfeifa_lod3_Var1", 6500, -2900, 0)):
+        b.prop("Village", name, (x, y, 0), yaw)
+    for x in range(-7000, -5500, 300):   # замшелая ограда вокруг могил
+        b.prop("Walls", "SM_Mossy_Stone_Wall_ukhgdfyga_lod3_Var1", (x, -2260, 0), 0, solid=True)
+    for y in (-2100, -1800):
+        b.prop("Walls", "SM_Mossy_Stone_Wall_ukhgdfyga_lod3_Var1", (-7180, y, 0), 90, solid=True)
+
+
 def lighting():
     """Низкое вечернее солнце и сырая дымка над рекой."""
     for actor in actors.get_all_level_actors():
@@ -570,7 +1373,22 @@ def main():
     scatter_screen(b)
     tidy(b)
     quest_objects(b)
+    build_banks(b)
     planted = build_forest(b)
+    if HAS_PACK:
+        use_pack(b)
+    clear_around(HUT[0] + 150, HUT[1], 850)
+    clear_path()
+    if HAS_PACK:
+        hut_yard(b)
+        timber(b)
+        dress_mine(b)
+    if HAS_PACK:
+        with open(os.path.join(os.path.dirname(unreal.Paths.convert_relative_path_to_full(
+                unreal.Paths.get_project_file_path())), "Scripts", "house_parts.json")) as f:
+            clear_village(json.load(f), 1.15)
+    build_cliffs(b)
+    clear_river()
     lighting()
     unreal.log("Одето: перекрашено %d, добавлено %d, %s" % (painted, b.n, planted))
     return painted, b.n, planted

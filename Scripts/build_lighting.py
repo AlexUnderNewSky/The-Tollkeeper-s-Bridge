@@ -39,8 +39,8 @@ LANTERNS = (
     ("Lantern_Barrier", 2035, -320, 230, 10.0, 900, True),
     ("Lantern_Fork", -4005, 420, 215, 8.0, 900, True),
     ("Lantern_Well", -5900, 2600, 250, 5.0, 800, True),
-    ("Window_Herbalist", -6560, 5200, 180, 14.0, 900, False),
-    ("Lantern_Herbalist_Door", -6370, 5340, 210, 8.0, 900, True),
+    ("Window_Herbalist", -4960, 7600, 180, 14.0, 900, False),
+    ("Lantern_Herbalist_Door", -4740, 7445, 210, 8.0, 900, True),
     ("Window_House", -5250, 2040, 140, 3.0, 450, False),
 )
 

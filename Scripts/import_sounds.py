@@ -36,7 +36,6 @@ SHOTS = {
     "SFX_Beast_Roar": CREATURE2 + "roar_05.ogg",
     "SFX_Beast_Attack": CREATURE2 + "attack_02.ogg",
     "SFX_Beast_Hurt": CREATURE1 + "hurt_01.ogg",
-    "SFX_Beast_Die": CREATURE2 + "die_04.ogg",
     "SFX_Swing": KENNEY + "knifeSlice.ogg",
     "SFX_Hit": KENNEY + "chop.ogg",
     "SFX_Dodge": KENNEY + "cloth1.ogg",
@@ -205,6 +204,68 @@ def jingles():
         save(name, peak_to(echo(signal, rate), level), rate)
 
 
+def stretch(signal, start_speed, end_speed):
+    """Проиграть с плавно меняющейся скоростью: ниже 1 - ниже и длиннее."""
+    out, t = [], 0.0
+    while t < len(signal) - 1:
+        i = int(t)
+        out.append(signal[i] + (signal[i + 1] - signal[i]) * (t - i))
+        t += start_speed + (end_speed - start_speed) * t / len(signal)
+    return out
+
+
+def mix(out, part, rate, start, level):
+    at = int(start * rate)
+    fade = min(int(0.04 * rate), len(part) // 4) or 1
+    for k in range(min(len(part), len(out) - at)):
+        out[at + k] += part[k] * level * min(1.0, k / fade, (len(part) - k) / fade)
+
+
+def death():
+    """Смерть твари: протяжный рык, уходящий вниз, хрип, последний выдох и гул горы."""
+    roar, rate = read_mono(CREATURE2 + "roar_05.ogg", "die_roar")
+    hurt, _ = read_mono(CREATURE1 + "hurt_01.ogg", "die_hurt")
+    breath, _ = read_mono(CREATURE1 + "breath.ogg", "die_breath")
+    roar, hurt, breath = peak_to(roar, 0.0), peak_to(hurt, 0.0), peak_to(breath, 0.0)
+    out = [0.0] * int(6.5 * rate)
+    mix(out, stretch(hurt, 0.62, 0.36), rate, 0.0, 0.9)     # вскрик, который проседает
+    mix(out, stretch(roar, 0.55, 0.28), rate, 0.25, 0.85)   # долгий низкий стон
+    mix(out, stretch(roar, 0.92, 0.5), rate, 0.35, 0.3)     # второй голос в разлад
+    rattle = stretch(breath, 0.5, 0.3)                      # булькающий хрип
+    rattle = [v * (0.55 + 0.45 * math.sin(2 * math.pi * 17.0 * k / rate)) for k, v in enumerate(rattle)]
+    mix(out, rattle, rate, 2.3, 0.7)
+    mix(out, stretch(breath, 0.45, 0.25), rate, 3.9, 0.45)  # последний выдох
+    rng, low = random.Random(11), 0.0
+    for k in range(len(out)):                               # гул под всем этим
+        t = k / rate
+        low += (rng.uniform(-1, 1) - low) * 0.006
+        out[k] += (low * 2.2 + 0.18 * math.sin(2 * math.pi * (44.0 - 2.5 * t) * t)) * min(1.0, t / 0.4) * math.exp(-0.45 * t)
+    for delay, level in ((0.17, 0.3), (0.31, 0.22), (0.53, 0.16)):   # эхо пещеры
+        step = int(delay * rate)
+        for k in range(step, len(out)):
+            out[k] += out[k - step] * level
+    tail = int(1.2 * rate)
+    for k in range(tail):
+        out[len(out) - tail + k] *= 1.0 - k / tail
+    return save("SFX_Beast_Die", peak_to(out, -1.0), rate)
+
+
+def rune_sound():
+    """Знак огня: шорох черчения, затем глухой выброс пламени. Синтез, без лицензий."""
+    rate, rng = 44100, random.Random(5)
+    out, low = [0.0] * int(2.0 * rate), 0.0
+    for k in range(len(out)):
+        t = k / rate
+        low += (rng.uniform(-1, 1) - low) * (0.02 + 0.25 * min(1.0, t))
+        draw = low * 0.6 * min(1.0, t / 0.15) * (1.0 if t < 1.0 else math.exp(-9.0 * (t - 1.0)))
+        hum = 0.22 * math.sin(2 * math.pi * (180 + 260 * min(t, 1.0)) * t) * min(1.0, t / 0.3) * (t < 1.02)
+        burst = 0.0
+        if t >= 1.0:
+            burst = (low * 2.4 + 0.6 * math.sin(2 * math.pi * 62 * (t - 1.0))) * math.exp(-3.5 * (t - 1.0))
+        out[k] = draw + hum + burst
+    return save("SFX_Rune", peak_to(out, -4.0), rate)
+
+
 def attenuation(name, radius, falloff):
     path = "/Game/Audio/" + name
     if not unreal.EditorAssetLibrary.does_asset_exist(path):
@@ -241,6 +302,8 @@ def build():
     for name, spec in SHOTS.items():
         signal, rate = read_mono(spec, name)
         report.append("%s %.2f c" % (name, save(name, peak_to(signal), rate)))
+    death()
+    rune_sound()
     signal, rate = bells()
     save("SFX_Bells", signal, rate, looping=True)
     jingles()
