@@ -26,6 +26,7 @@ CUBE = unreal.load_asset("/Engine/BasicShapes/Cube")
 CYL = unreal.load_asset("/Engine/BasicShapes/Cylinder")
 CONE = unreal.load_asset("/Engine/BasicShapes/Cone")
 BALL = unreal.load_asset("/Engine/BasicShapes/Sphere")
+PLANE = unreal.load_asset("/Engine/BasicShapes/Plane")
 
 
 # бесплатный пак ElderBoom Hollow (Fab). Лежит только локально, в репозиторий не идёт;
@@ -37,7 +38,24 @@ ALDERS = (("SM_BlackAlder_Field_04", 1151), ("SM_BlackAlder_Forest_05_PP", 1107)
 
 
 def pack_mesh(name):
-    return unreal.load_asset(PACK + name)
+    return unreal.load_asset(name if name.startswith("/Game/") else PACK + name)
+
+
+# Old Mine (Quixel) и Medieval Village Props: тоже только локально
+MINE_PACK = "/Game/Scene_OldMine/Assets/Megascans/3D_Assets/"
+PROPS_PACK = "/Game/MedievalVillageProps/"
+HAS_MINE = eal.does_asset_exist(MINE_PACK + "Ind_Min_Cart_Metal_Old_02/SM_Ind_Min_Cart_Metal_Old_02")
+HAS_PROPS = eal.does_asset_exist(PROPS_PACK + "Vehicles/Cart/Meshes/SM_Cart_A")
+
+
+def om(name, part=""):
+    return "%s%s/SM_%s%s" % (MINE_PACK, name, name, part)
+
+
+def mv(path):
+    """mv("Container/Crate/Crate_A")"""
+    folder, name = path.rsplit("/", 1)
+    return "%s%s/Meshes/SM_%s" % (PROPS_PACK, folder, name)
 
 
 def hide(actor, collision=True):
@@ -1013,7 +1031,10 @@ def hut_yard(b):
 
 def timber(b):
     """Крепь, стойки и доски из одинаковых кубов - настоящим брусом."""
-    names = ("Timber_", "Frame_", "Plank_", "Lair_Prop", "Den_Post", "Den_Lintel", "Table_", "Rail_")
+    names = ("Timber_", "Frame_", "Plank_", "Lair_Prop", "Den_Post", "Den_Lintel", "Rail_", "Portal_", 
+             "Board_Leg", "Garden_Post", "Garden_Rail", "Vil_Log", "Vil_Stack", "Vil_Planks")
+    if not HAS_PROPS:
+        names += ("Table_",)
     for actor in actors.get_all_level_actors():
         if actor.actor_has_tag(TAG) or not actor.get_actor_label().startswith(names):
             continue
@@ -1044,6 +1065,15 @@ def dress_mine(b):
     def hollow(px, py):
         return any(x0 < px < x1 and y0 < py < y1 for x0, x1, y0, y1 in TUNNELS)
 
+    world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+
+    def floored(px, py):
+        """Есть ли тут ровный пол: над спуском и провалом камни висели бы в воздухе."""
+        hit = unreal.SystemLibrary.line_trace_single(
+            world, unreal.Vector(px, py, 150), unreal.Vector(px, py, -600), unreal.TraceTypeQuery.TRACE_TYPE_QUERY1,
+            False, [], unreal.DrawDebugTrace.NONE, True)
+        return bool(hit) and -12 < hit.to_tuple()[4].z < 15
+
     i = 0
     for x0, x1, y0, y1 in TUNNELS:
         sides = (((x0, x1), y0, True, 1), ((x0, x1), y1, True, -1), ((y0, y1), x0, False, 1),
@@ -1055,17 +1085,33 @@ def dress_mine(b):
                 out = (px, py - inward * 40) if along_x else (px - inward * 40, py)
                 if hollow(*out) or rnd(i, 95) < 0.25:
                     continue
+                if not all(floored(px + (k if along_x else inward * 35), py + (inward * 35 if along_x else k))
+                           for k in (-75, 0, 75)):
+                    continue
                 for k in range(1 + int(rnd(i, 96) * 3)):
                     size = 18 + rnd(i, 97 + k) * (75 if k == 0 else 35)
                     off = inward * (size * 0.2 + k * 16)
                     at = (px + k * 30 - 30, py + off, size * 0.18) if along_x else (px + off, py + k * 30 - 30, size * 0.18)
-                    b.mesh("Mine", CUBE, at, (size, size * 0.8, size * 0.6), "Rock",
-                           unreal.Rotator(pitch=rnd(i, 100 + k) * 50 - 25, yaw=rnd(i, 103 + k) * 90,
-                                          roll=rnd(i, 106 + k) * 50 - 25), solid=False)
+                    turn = unreal.Rotator(pitch=rnd(i, 100 + k) * 50 - 25, yaw=rnd(i, 103 + k) * 360,
+                                          roll=rnd(i, 106 + k) * 50 - 25)
+                    if HAS_MINE:
+                        b.prop("Mine", om("For_Tro_Rock_S_03"), at, scale=(size / 8, size / 9, size / 9), rot=turn)
+                    else:
+                        b.mesh("Mine", CUBE, at, (size, size * 0.8, size * 0.6), "Rock", turn, solid=False)
+                if HAS_MINE and rnd(i, 118) < 0.16:     # осыпь на полу
+                    at = (px, py + inward * 70, -4) if along_x else (px + inward * 70, py, -4)
+                    b.prop("Mine", om("Des_Pak_Patch_Ground_Rocky_06"), at, rnd(i, 119) * 360, (0.6, 0.6, 0.8),
+                           shadow=False)
 
     # кирки у стен и вёдра
     for k, (px, py, yaw) in enumerate(((-1460, -4470, 0), (-1340, -4465, 0), (-640, -5370, 90), (-260, -5050, 180),
                                        (-1960, -5560, 90), (1150, -5860, 90), (100, -4440, 0), (-2450, -5170, 90))):
+        if HAS_MINE:
+            b.prop("Mine", om("His_Med_Tools_Pickaxe_Metal_Old_03"), (px, py, 57),
+                   rot=unreal.Rotator(pitch=14 if k % 2 else -12, yaw=yaw, roll=0))
+            if k % 3 == 0:
+                b.prop("Mine", om("Ind_Min_Tool_Shovel_Old_01"), (px + 55, py, 1), yaw + 25)
+            continue
         lean = unreal.Rotator(pitch=14 if k % 2 else -12, yaw=yaw, roll=0)
         b.mesh("Mine", CYL, (px, py, 46), (6, 6, 96), "Wood", lean, solid=False)
         head = 92
@@ -1081,12 +1127,21 @@ def dress_mine(b):
         b.prop("Mine", "SM_Wooden_Wheel_ugciag2ga_lod3_Var1", (px, py, 42), scale=(0.6, 0.6, 0.6),
                rot=unreal.Rotator(pitch=0, yaw=yaw, roll=72))
 
-    for px, py in ((-2300, -4812), (-1180, -5188), (-450, -5388), (500, -4412), (1888, -4900), (-1780, -5588)):
-        glass = b.mesh("Mine", CUBE, (px, py, 205), (11, 11, 16), "Canvas", solid=False, shadow=False)
-        for z, size in ((216, (16, 16, 5)), (194, (14, 14, 4))):      # крышка и донце
-            b.mesh("Mine", CUBE, (px, py, z), size, "Iron", solid=False, shadow=False)
-        glass.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_Lantern_Greybox"))
-        light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(px, py, 195))
+    # (место, куда смотрит фонарь)
+    for px, py, out, high in ((-2300, -4812, 180, 200), (-1180, -5188, 0, 200), (-450, -5388, 0, 200),
+                              (500, -4412, 180, 200), (1888, -4900, 90, 200), (-1780, -5588, 0, 200),
+                              (-1982, -4560, 270, 200), (1250, -5868, 0, -150)):
+        if HAS_MINE:
+            face = math.radians(out + 90)
+            fx, fy = math.cos(face), math.sin(face)
+            b.prop("Mine", om("Ind_War_Light_Bulkhead_Metal_Caged_01"),
+                   (px - fx * 12, py - fy * 12, high), out, (1.6, 1.6, 1.6), shadow=False)
+        if not HAS_MINE:
+            glass = b.mesh("Mine", CUBE, (px, py, high + 5), (11, 11, 16), "Canvas", solid=False, shadow=False)
+            for z, size in ((216, (16, 16, 5)), (194, (14, 14, 4))):      # крышка и донце
+                b.mesh("Mine", CUBE, (px, py, z + high - 200), size, "Iron", solid=False, shadow=False)
+            glass.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_Lantern_Greybox"))
+        light = actors.spawn_actor_from_class(unreal.PointLight, unreal.Vector(px + (fx * 16 if HAS_MINE else 0), py + (fy * 16 if HAS_MINE else 0), high - 5))
         comp = light.get_component_by_class(unreal.PointLightComponent)
         comp.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
         comp.set_intensity(7.0)
@@ -1096,6 +1151,346 @@ def dress_mine(b):
         light.set_actor_label("D_Mine_Lamp_%d_%d" % (px, py))
         light.set_folder_path(FOLDER + "Mine")
         light.set_editor_property("tags", [unreal.Name(TAG)])
+
+
+def mine_models(b, found):
+    """Рельсы, вагонетки и крепь из Old Mine поверх заглушек."""
+    for side in ("L", "R"):
+        hide(found["MineRail_" + side], collision=False)
+    for k in range(9):
+        b.prop("Mine", om("Ind_Min_Rail_Tracks_Wood_Modular_01", "_" + "ABC"[k % 3]), (-3200 + k * 245, -5000, 0),
+               0, (1, 0.7, 0.45), shadow=False)
+    for label, name, z, yaw, size in (("Minecart_Works", "Ind_Min_Cart_Metal_Old_02", 0, 12, 0.75),
+                                      ("Minecart_Lair", "Ind_Min_Cart_Metal_Old_02", 0, -20, 0.75),
+                                      ("Lair_Cart_Body", "Ind_Min_Vehicle_Cart_Metal_Old_02", -350, 80, 1.0)):
+        at = found[label].get_actor_location()
+        hide(found[label])
+        b.prop("Mine", om(name), (at.x, at.y, z), yaw, (size,) * 3)
+    # бревенчатая крепь целыми секциями там, где в стенах нет проходов
+    for x0, y, z in ((-2790, -5000, 0), (-2525, -5000, 0), (-2260, -5000, 0), (1960, -4600, 0), (2225, -4600, 0),
+                     (2490, -4600, 0)):
+        b.prop("Mine", om("Ind_Min_Tunnel_Wall_Log_Modular_01"), (x0, y, z), 0, (0.93, 1.24, 1.24))
+    # боковой штрек и последние метры перед дверью логова
+    for y0 in (-4690, -4425):
+        b.prop("Mine", om("Ind_Min_Tunnel_Wall_Log_Modular_01"), (-1850, y0, 0), 90, (0.93, 0.95, 1.24))
+    b.prop("Mine", om("Ind_Min_Tunnel_Wall_Log_Modular_01"), (1120, -5700, -350), 0, (0.93, 1.24, 1.2))
+
+
+def village_models(b, found):
+    """Телега с зерном, ящики, скамьи, колодец и утварь травника."""
+    def swap(label, path, scale, yaw=0, z=None, collision=True):
+        actor = found.get(label)
+        if not actor:
+            return
+        o, e = actor.get_actor_bounds(False)
+        hide(actor, collision=collision)
+        b.prop("Props", mv(path), (o.x, o.y, o.z - e.z if z is None else z), yaw, scale)
+
+    # телега старосты: в квесте это главный предмет
+    at = found["Cart"].get_actor_location()
+    hide(found["Cart"])
+    b.prop("Props", mv("Vehicles/Cart/Cart_A"), (at.x + 40, at.y, 0), 90, (0.95, 0.95, 0.95))
+    for k, (dx, dy, dz) in enumerate(((-45, -28, 78), (-42, 28, 78), (8, -30, 76), (12, 26, 78), (60, -6, 76),
+                                      (-18, 0, 112), (34, 2, 110))):
+        b.mesh("Props", BALL, (at.x + dx, at.y + dy, dz), (66, 48, 44), "Canvas",
+               unreal.Rotator(pitch=rnd(k, 130) * 20 - 10, yaw=rnd(k, 131) * 70 - 35, roll=0), solid=False)
+
+    for n in range(1, 7):
+        o, e = found["Crate_%d" % n].get_actor_bounds(False)
+        swap("Crate_%d" % n, "Container/Crate/Crate_%s" % "AB"[n % 2], (e.x * 2 / 50, e.x * 2 / 47, e.z * 2 / 47),
+             n * 7 % 20 - 10)
+    for label, scale in (("Seat_Ilko_Crate", (0.8, 1.6, 1.17)), ("Seat_Guard1", (0.84, 0.9, 0.98)),
+                         ("Seat_Guard2", (0.84, 0.9, 0.98))):
+        swap(label, "Container/Crate/Crate_A", scale)
+    for label in list(found):
+        if label.startswith("Table_"):
+            hide(found[label], collision=False)
+    b.prop("Props", mv("Furniture/Table/Table_B"), (-440, -5340, 0), 90, (1, 0.8, 1.1))
+    for dx, name in ((-45, "Clutter/Candle/Support_B"), (40, "Clutter/ClayPot/ClayPot_C")):
+        b.prop("Props", mv(name), (-440 + dx, -5340, 84))
+    swap("Vil_Bench", "Furniture/Bench/Bench_A", (0.75, 0.8, 1), 90, z=0)
+    for label in ("Vil_BenchLeg-45", "Vil_BenchLeg45"):
+        if label in found:
+            hide(found[label], collision=False)
+
+    # застава
+    for name, x, y, yaw in (("Container/Barrel/Barrel_B", 2520, -900, 0), ("Container/Crate/Crate_C", 2760, -990, 70),
+                            ("Clutter/FireHolder/FireHolder_A", 2200, -330, 0),
+                            ("Clutter/FireHolder/FireHolder_A", 2200, 330, 0),
+                            ("Container/Chest/Chest_A", 3420, 560, 30)):
+        b.prop("Props", mv(name), (x, y, 0), yaw, (0.9, 0.9, 0.9))
+
+    # утварь в доме травника (дверь смотрит по +X)
+    x, y = HUT
+    shelf = found["Herbalist_Shelf"].get_actor_location()
+    top = shelf.z + 5
+    for k, (dy, name) in enumerate(((-70, "ClayPot_A"), (-42, "ClayPot_B"), (45, "ClayPot_C"), (68, "ClayPot_B"))):
+        b.prop("Props", mv("Clutter/ClayPot/" + name), (shelf.x, shelf.y + dy, top), k * 50, (0.75, 0.75, 0.75))
+    for name, dx, dy, z, yaw, size in (("Furniture/Table/Table_A", -30, 185, 0, 90, 0.95),
+                                       ("Furniture/Chair/Chair_A", -20, 122, 0, 90, 0.9),
+                                       ("Clutter/Candle/Support_B", -60, 185, 71, 0, 1.0),
+                                       ("Clutter/ClayPot/ClayPot_B", 10, 190, 71, 0, 0.6),
+                                       ("Clutter/ClayPot/ClayPot_A", -185, 150, 0, 0, 1.2),
+                                       ("Clutter/ClayPot/ClayPot_D", -190, -110, 0, 0, 1.2),
+                                       ("Clutter/Bucket/Bucket_A", 160, 175, 0, 30, 0.7),
+                                       ("Container/Chest/Chest_A", -180, -60, 0, 0, 0.8)):
+        b.prop("Props", mv(name), (x + dx, y + dy, z), yaw, (size, size, size))
+
+
+def bones_and_bags(b, found):
+    """Моделей костей и мешков в паках нет: складываем из простых форм, чтобы не лежали кубики."""
+    for k, (label, actor) in enumerate(sorted(found.items())):
+        if label.startswith(("Bone_", "Clue_Bone_")):
+            o, e = actor.get_actor_bounds(False)
+            hide(actor, collision=False)
+            length, angle = max(e.x, e.y) * 2, rnd(k, 140) * math.pi
+            dx, dy = math.cos(angle) * length / 2, math.sin(angle) * length / 2
+            z = o.z - e.z + 4
+            b.mesh("Bones", CYL, (o.x, o.y, z), (6, 6, length), "Bone",
+                   unreal.Rotator(pitch=90, yaw=math.degrees(angle), roll=0), solid=False, shadow=False)
+            for end in (-1, 1):
+                b.mesh("Bones", BALL, (o.x + dx * end, o.y + dy * end, z), (11, 11, 9), "Bone", solid=False,
+                       shadow=False)
+        elif label.startswith(("Lair_Sack_", "Vil_Sack_")) or label == "Ilko_Bag":
+            o, e = actor.get_actor_bounds(False)
+            hide(actor, collision=label != "Ilko_Bag")
+            low = o.z - e.z
+            w, d, h = e.x * 2, e.y * 2, e.z * 2
+            b.mesh("Bags", BALL, (o.x, o.y, low + h * 0.34), (w, d, h * 0.75), "Canvas",
+                   unreal.Rotator(pitch=0, yaw=rnd(k, 141) * 90, roll=0), solid=False)
+            b.mesh("Bags", CYL, (o.x, o.y, low + h * 0.72), (w * 0.2, d * 0.2, h * 0.22), "Canvas", solid=False)
+            b.mesh("Bags", CYL, (o.x, o.y, low + h * 0.7), (w * 0.24, d * 0.24, 3), "Dark", solid=False)
+
+
+def fit(b, actor, path, folder="Props", grow=1.0, turn=0.0):
+    """Модель по размеру заглушки; сама заглушка остаётся невидимой преградой."""
+    o, e = actor.get_actor_bounds(False)
+    box = pack_mesh(path).get_bounding_box()
+    sx, sy, sz = (box.max.x - box.min.x), (box.max.y - box.min.y), (box.max.z - box.min.z)
+    yaw = 90 if (e.x >= e.y) != (sx >= sy) else 0
+    wide, deep = (e.y, e.x) if yaw else (e.x, e.y)
+    scale = (wide * 2 * grow / sx, deep * 2 * grow / sy, e.z * 2 * grow / sz)
+    prop = b.prop(folder, path, (o.x, o.y, o.z), yaw + turn, scale)
+    middle, _ = prop.get_actor_bounds(False)
+    at = prop.get_actor_location()
+    prop.set_actor_location(unreal.Vector(at.x + o.x - middle.x, at.y + o.y - middle.y, at.z + o.z - middle.z),
+                            False, False)
+    hide(actor)
+    return prop
+
+
+def blood(b, found):
+    """Вместо красных квадратов неровные пятна из того же материала."""
+    for k, (label, actor) in enumerate(sorted(found.items())):
+        if not label.startswith(("Blood_", "Massacre_Pool", "Massacre_Drop", "Massacre_Drag")):
+            continue
+        comp = actor.static_mesh_component
+        material = comp.get_material(0)
+        if eal.does_asset_exist("/Game/Greybox/M_Blood"):
+            material = unreal.load_asset("/Game/Greybox/M_Blood")
+        o, e = actor.get_actor_bounds(False)
+        hide(actor, collision=False)
+        for n in range(5):
+            share = 0.8 if n == 0 else 0.2 + rnd(k, 150 + n) * 0.3
+            dx = 0 if n == 0 else (rnd(k, 160 + n) * 2 - 1) * e.x * 0.9
+            dy = 0 if n == 0 else (rnd(k, 170 + n) * 2 - 1) * e.y * 0.9
+            spot = b.mesh("Blood", CYL, (o.x + dx, o.y + dy, o.z + n * 0.12), (e.x * 2 * share, e.y * 2 * share, 1.2),
+                          "Dark", solid=False, shadow=False)
+            spot.static_mesh_component.set_material(0, material)
+
+
+def rocks_and_props(b, found):
+    """Всё остальное, для чего в паках нашлась модель."""
+    if HAS_MINE:
+        for k, (label, actor) in enumerate(sorted(found.items())):
+            if label.startswith("Spoil_"):
+                fit(b, actor, om("For_Tro_Rock_S_03"), "Rocks", 1.2, k * 47 % 4 * 90)
+        fit(b, found["Minecart_Outside"], om("Ind_Min_Cart_Metal_Old_01"), "Mine")
+    if HAS_PROPS:
+        fit(b, found["Chest_Box"], mv("Container/Chest/Chest_A"), grow=1.15).set_actor_scale3d(
+            unreal.Vector(1.3, 1.1, 1.15))
+        hide(found["Chest_Lid"])
+        for label, actor in found.items():
+            if label.startswith("Lantern_") and label.endswith("_Glass"):
+                at = actor.get_actor_location()
+                b.prop("Props", mv("Clutter/StreetLamp/Lamp_A"), (at.x, at.y, at.z - 22), 0, (0.7, 0.7, 0.7),
+                       shadow=False)
+        # столб под фонарём у шлагбаума
+        at = found["Lantern_Barrier_Glass"].get_actor_location()
+        b.box("Props", (at.x - 6, at.x + 6), (at.y - 6, at.y + 6), (0, at.z - 22), "Wood", solid=False)
+        # предметы квеста: меняется только вид, зона взаимодействия остаётся
+        quest_look(found, "Quest_Ledger", "Look", mv("Clutter/Book/Book_A_Brown"), 1.6)
+        quest_look(found, "Quest_Vial", "Look", mv("Clutter/ClayPot/ClayPot_B"), 0.42)
+    for n in (1, 2):
+        fit(b, found["Trough_%d" % n], "SM_Old_Wooden_Trough_ugrxdbsfa_lod3_Var1")
+    for label, actor in found.items():
+        if label.startswith("Campfire_"):
+            hide(actor, collision=False)
+    hide(found["Use_GuardCampfire"], collision=False)
+    for x, y in ((4350, 250), (2600, -900)):
+        b.prop("Props", "SM_Campfire_uenpfeifa_lod3_Var1", (x, y, 0), 0, (0.9, 0.9, 0.9))
+
+
+def quest_look(found, label, component, path, size):
+    actor = found.get(label)
+    if not actor:
+        return
+    for comp in actor.get_components_by_class(unreal.StaticMeshComponent):
+        if comp.get_name() == component:
+            actor.modify()
+            comp.modify()
+            comp.set_static_mesh(pack_mesh(path))
+            comp.set_editor_property("override_materials", [])
+            comp.set_world_scale3d(unreal.Vector(size, size, size))
+            at = actor.get_actor_location()
+            low = 0 if label == "Quest_Ledger" else 120
+            comp.set_world_location(unreal.Vector(at.x, at.y, low), False, False)
+
+
+# ---------------------------------------------------------------- мост, застава, колокольчики, вода
+def beam(b, name, at, length, thick, high, yaw=0.0, pitch=0.0, folder="Bridge"):
+    """Брус из Old Mine нужного размера, лежащий вдоль yaw; at - середина нижней грани."""
+    box = pack_mesh(om(name)).get_bounding_box()
+    scale = (length / (box.max.x - box.min.x), thick / (box.max.y - box.min.y), high / (box.max.z - box.min.z))
+    return b.prop(folder, om(name), at, scale=scale, rot=unreal.Rotator(pitch=pitch, yaw=yaw, roll=0))
+
+
+def post(b, x, y, z, height, thick, folder="Bridge"):
+    """Стоячий брус от z на высоту height."""
+    name = "His_Med_Beam_Wood_Worn_04"
+    box = pack_mesh(om(name)).get_bounding_box()
+    scale = (thick / (box.max.x - box.min.x), thick / (box.max.y - box.min.y), height / (box.max.z - box.min.z))
+    return b.prop(folder, om(name), (x, y, z - box.min.z * scale[2]), scale=scale)
+
+
+def toll_gate(b, found):
+    """Ворота: телеге не проехать, пеший протискивается в калитку."""
+    for label in ("Toll_Beam", "Toll_Post_L", "Toll_Post_R"):
+        hide(found[label], collision=False)
+    x = 2035
+    for y in (-305, 140, 305):
+        post(b, x, y, 0, 320, 34, "Post")
+        hide(b.box("Post", (x - 17, x + 17), (y - 17, y + 17), (0, 320), "Wood"))
+    beam(b, "Ind_Min_Beam_Square_Wood_Worn_04", (x, 0, 300), 680, 30, 30, 90, folder="Post")
+    for z in (32, 78, 124):
+        beam(b, "Ind_Min_Beam_Round_Wood_Worn_01", (x - 6, -82, z), 450, 30, 30, 90, folder="Post")
+    for y in (-230, -80, 70):
+        post(b, x - 28, y, 0, 170, 16, "Post")
+        b.mesh("Post", CONE, (x - 28, y, 184), (19, 19, 30), "Wood", solid=False)
+    beam(b, "Ind_Min_Beam_Square_Wood_Worn_04", (x - 24, -82, 80), 460, 10, 16, 90, 0, "Post")
+    hide(b.box("Post", (x - 30, x + 10), (-305, 140), (0, 260), "Wood"))
+
+    # частокол по краю берега
+    k = 0
+    for side in (-1, 1):
+        y = 335
+        while y < 900:
+            k += 1
+            height = 215 + rnd(k, 220) * 40
+            post(b, 2018 + rnd(k, 221) * 8, side * y, -20, height, 27, "Post")
+            b.mesh("Post", CONE, (2022, side * y, height - 4), (30, 30, 38), "Wood", solid=False)
+            y += 29
+        hide(b.box("Post", (2004, 2036), (side * 320 - (580 if side < 0 else 0), side * 320 + (580 if side > 0 else 0)),
+                   (0, 230), "Wood"))
+
+    # караульня
+    gx, gy = 2560, -780
+    for dx in (-110, 110):
+        for dy in (-90, 90):
+            post(b, gx + dx, gy + dy, 0, 230 if dy > 0 else 200, 18, "Post")
+    b.mesh("Post", CUBE, (gx, gy, 238), (290, 250, 14), "Thatch", unreal.Rotator(pitch=0, yaw=0, roll=-10))
+    for k in range(8):
+        beam(b, "Ind_Min_Beam_Square_Wood_Worn_03", (gx, gy - 92, 8 + k * 23), 220, 8, 21, folder="Post")
+    if HAS_PROPS:
+        for name, dx, dy, yaw in (("Furniture/Bench/Bench_A", 0, -55, 90), ("Container/Barrel/Barrel_A", 80, -40, 0),
+                                  ("Container/Crate/Crate_B", -75, -45, 15)):
+            b.prop("Post", mv(name), (gx + dx, gy + dy, 0), yaw, (0.8, 0.8, 0.8))
+
+    # меловая доска: рама из досок и надпись
+    board = found["Board_Chalk"]
+    hide(board)
+    for k in range(6):
+        beam(b, "Ind_Min_Beam_Square_Wood_Worn_03", (2150, 424, 90 + k * 24), 236, 8, 23.5, folder="Post")
+    for z in (88, 226):
+        beam(b, "Ind_Min_Beam_Square_Wood_Worn_04", (2150, 415, z), 248, 12, 10, folder="Post")
+    if eal.does_asset_exist("/Game/Greybox/M_Board"):
+        face = b.mesh("Post", PLANE, (2150, 414, 162), (214, 134, 100), "Dark",
+                      unreal.Rotator(pitch=0, yaw=180, roll=90), solid=False, shadow=False)
+        face.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_Board"))
+
+
+def bells(b, found):
+    """Колокольчики-сторожки: не ровной линией, а развешаны по деревьям там и тут."""
+    brass = unreal.load_asset("/Game/Greybox/M_Brass")
+    for label, actor in found.items():
+        if label.startswith("Bell_"):
+            hide(actor, collision=False)
+    trunks = []
+    for actor in actors.get_all_level_actors():
+        if actor.get_actor_label().startswith(("D_Forest_", "Grove_Trunk_", "D_Trunks_")):
+            p = actor.get_actor_location()
+            if 2200 < p.x < 5300 and -2300 < p.y < -1050:
+                trunks.append((p.x, p.y))
+    spots = ((2420, -1420), (2800, -1180), (3150, -1700), (3480, -1300), (3900, -1850), (4250, -1150),
+             (4620, -1550), (4980, -1250), (2650, -1950))
+    used, hung = set(), []
+    for k, (sx, sy) in enumerate(spots):
+        free = [t for t in trunks if t not in used]
+        if not free:
+            break
+        tx, ty = min(free, key=lambda t: math.hypot(t[0] - sx, t[1] - sy))
+        used.add((tx, ty))
+        angle = rnd(k, 470) * 6.283
+        x, y = tx + math.cos(angle) * 46, ty + math.sin(angle) * 46
+        z = 105 + rnd(k, 471) * 95
+        hung.append((x, y, z + 34))
+        b.mesh("Bells", CYL, ((x + tx) / 2, (y + ty) / 2, z + 34), (4, 4, 52), "Bark",
+               unreal.Rotator(pitch=90, yaw=math.degrees(angle), roll=0), solid=False, shadow=False)
+        b.mesh("Bells", CYL, (x, y, z + 22), (1.6, 1.6, 24), "Canvas", solid=False, shadow=False)
+        for shape, up, size in ((CONE, 0, (17, 17, 18)), (CYL, -9, (19, 19, 2.5)), (BALL, -12, (5, 5, 5)),
+                                (BALL, 7, (7, 7, 6))):
+            part = b.mesh("Bells", shape, (x, y, z + up), size, "Iron", solid=False)
+            if brass:
+                part.static_mesh_component.set_material(0, brass)
+    for k, (p, q) in enumerate(zip(hung, hung[1:])):
+        if k % 2 or math.dist(p, q) > 800:
+            continue        # бечёвка протянута не везде: часть уже оборвана
+        sag = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, min(p[2], q[2]) - 38)
+        for a, c in ((p, sag), (sag, q)):
+            flat = math.hypot(c[0] - a[0], c[1] - a[1])
+            length = math.hypot(flat, c[2] - a[2])
+            b.mesh("Bells", CYL, tuple((u + v) / 2 for u, v in zip(a, c)), (1.2, 1.2, length), "Canvas",
+                   unreal.Rotator(pitch=90 + math.degrees(math.atan2(c[2] - a[2], flat)),
+                                  yaw=math.degrees(math.atan2(c[1] - a[1], c[0] - a[0])) + 180, roll=0),
+                   solid=False, shadow=False)
+
+
+def board_notes(b):
+    """Клочки бумаги на доске: прибиты криво, друг на друге."""
+    for k, (x, z, w, h, tilt) in enumerate(((2033, 120, 22, 32, 7), (2267, 190, 22, 26, -9),
+                                            (2266, 112, 18, 24, 14))):
+        roll = unreal.Rotator(pitch=tilt, yaw=0, roll=0)
+        b.mesh("Board", CUBE, (x, 411.5 - k * 0.3, z), (w, 0.6, h), "Canvas", roll, solid=False, shadow=False)
+        for n in range(int(h // 8)):
+            b.mesh("Board", CUBE, (x - (n % 3) * 1.5, 410.8 - k * 0.3, z + h / 2 - 7 - n * 7),
+                   (w * (0.5 + rnd(k, 480 + n) * 0.3), 0.3, 1.1), "Dark", roll, solid=False, shadow=False)
+        b.mesh("Board", BALL, (x, 410, z + h / 2 - 3), (3.5, 3, 3.5), "Iron", solid=False, shadow=False)
+
+
+def living_water():
+    """Стоячую воду реки и водопадов меняет на текущую (материалы из build_water.py)."""
+    if not eal.does_asset_exist("/Game/Greybox/M_River"):
+        return
+    river, fall = unreal.load_asset("/Game/Greybox/M_River"), unreal.load_asset("/Game/Greybox/M_Fall")
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if label == "Water_Fall":
+            actor.static_mesh_component.set_material(0, fall)
+        elif label.startswith(("River_Water", "Bend_Water", "D_Land")) and isinstance(actor, unreal.StaticMeshActor):
+            comp = actor.static_mesh_component
+            material = comp.get_material(0)
+            if not label.startswith("D_Land") or (material and material.get_name() == "MI_D_Water"):
+                comp.set_material(0, river)
 
 
 # ---------------------------------------------------------------- река: утёсы и берега
@@ -1250,10 +1645,6 @@ def build_banks(b):
                         b.box("Land", (start, x), (cy - 100, min(cy + 100, y1)), (-1650, top), "Grass")
                         start = None
             cy += 200
-        if y1 in STEPS:
-            half = bank_at(y1)
-            b.box("Banks", (center_x(y1) - half, center_x(y1) + half), (y1 - 10, y1 + 10),
-                  (-250 - drop - STEP_DROP, -250 - drop), "Water", solid=False)
 
 
 
@@ -1361,8 +1752,31 @@ def lighting():
             fog.set_editor_property("start_distance", 900.0)
 
 
+CLIFF_TEXTURE = ("/Game/Fab/Megascans/3D/Quarry_Cliff_uchwaffda/Medium/uchwaffda_tier_2/Textures/"
+                 "T_uchwaffda_2K_B")
+
+
+def restore_heights():
+    """Лагерь и лес за рекой - объекты greybox, clear() их не трогает. build_terrain их сдвигает
+    по высоте, поэтому каждый запуск начинаем с высоты из build_greybox, иначе сдвиг копится."""
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if not label.startswith(("Camp_Tent_", "Camp_Smoke_", "River_Trunk_", "River_Crown_")):
+            continue
+        at = actor.get_actor_location()
+        base = -220.0 * sum(at.y > s for s in (3000, 5000, 7000, 9000))
+        if label.startswith("Camp_Tent_"):
+            z = -440.0
+        elif label.startswith("Camp_Smoke_"):
+            z = -440.0 + actor.get_actor_scale3d().z * 50.0
+        else:
+            z = base + (130.0 if label.startswith("River_Trunk_") else 320.0)
+        actor.set_actor_location(unreal.Vector(at.x, at.y, z), False, False)
+
+
 def main():
     clear()
+    restore_heights()
     mats = materials()
     painted = paint(mats)
     b = Builder(mats)
@@ -1383,12 +1797,32 @@ def main():
         hut_yard(b)
         timber(b)
         dress_mine(b)
+    found = {a.get_actor_label(): a for a in actors.get_all_level_actors() if not a.actor_has_tag(TAG)}
+    bones_and_bags(b, found)
+    blood(b, found)
+    if HAS_PACK:
+        rocks_and_props(b, found)
+    if HAS_PACK and HAS_MINE:
+        toll_gate(b, found)
+    bells(b, found)
+    board_notes(b)
+    if HAS_PACK and HAS_MINE:
+        mine_models(b, found)
+    if HAS_PACK and HAS_PROPS:
+        village_models(b, found)
     if HAS_PACK:
         with open(os.path.join(os.path.dirname(unreal.Paths.convert_relative_path_to_full(
                 unreal.Paths.get_project_file_path())), "Scripts", "house_parts.json")) as f:
             clear_village(json.load(f), 1.15)
     build_cliffs(b)
     clear_river()
+    living_water()
+    if HAS_PACK and HAS_MINE and eal.does_asset_exist(CLIFF_TEXTURE):
+        path = os.path.join(os.path.dirname(unreal.Paths.convert_relative_path_to_full(
+            unreal.Paths.get_project_file_path())), "Scripts", "build_terrain.py")
+        with open(path, encoding="utf-8") as f:
+            exec(compile(f.read(), path, "exec"), globals())
+        terrain(b, found)
     lighting()
     unreal.log("Одето: перекрашено %d, добавлено %d, %s" % (painted, b.n, planted))
     return painted, b.n, planted

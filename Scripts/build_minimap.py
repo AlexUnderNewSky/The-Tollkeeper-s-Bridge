@@ -41,7 +41,7 @@ MATERIAL_COLOR = {
     "MI_D_Dirt": (176, 146, 100), "MI_D_Sand": (168, 148, 108),
     "MI_D_Rock": (108, 102, 94),
     "MI_D_Stone": (186, 164, 126),
-    "MI_D_Water": WATER_COLOR,
+    "MI_D_Water": WATER_COLOR, "M_River": WATER_COLOR, "M_Fall": WATER_COLOR, "M_Masonry": (150, 142, 128), "M_CaveRock": (108, 100, 92), "M_Rapids": WATER_COLOR,
     "MI_D_Fir": (58, 86, 52),
     "MI_D_Leaf": (96, 112, 62),
     "MI_D_Thatch": (170, 128, 70),
@@ -152,8 +152,25 @@ def import_texture(path, name):
     unreal.EditorAssetLibrary.save_loaded_asset(texture, only_if_is_dirty=False)
 
 
+def river_faces():
+    """Настоящее русло: грани сетки воды из build_terrain.py (в OBJ ось Y перевёрнута)."""
+    path = os.path.join(unreal.Paths.project_saved_dir(), "Terrain", "SM_River.obj")
+    if not os.path.exists(path):
+        return []
+    points, faces = [], []
+    with open(path) as f:
+        for line in f:
+            part = line.split()
+            if part and part[0] == "v":
+                points.append((float(part[1]), -float(part[2])))
+            elif part and part[0] == "f":
+                faces.append([points[int(p.split("/")[0]) - 1] for p in part[1:]])
+    return faces
+
+
 def build():
     shapes = []
+    overlay = []        # мост и тропа: рисуются поверх воды и скал
     for actor in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors():
         if not (isinstance(actor, unreal.StaticMeshActor)
                 and (actor.actor_has_tag("GB_Script") or actor.actor_has_tag("GB_Dress"))):
@@ -161,6 +178,16 @@ def build():
         folder = str(actor.get_folder_path()).split("/")[-1]
         label = actor.get_actor_label()
         comp = actor.static_mesh_component
+        if label.startswith(("Path_Up", "Ledge_Base", "Ledge_Mid", "Ledge_Tip")):
+            overlay.append(((196, 172, 128), outline(actor)[0]))
+            continue
+        if label == "Bridge_Deck":
+            overlay.append(((150, 142, 128), outline(actor)[0]))
+            continue
+        if label.startswith(("Bank_", "D_Land")):
+            polygon, low, high = outline(actor)
+            shapes.append((high - 2, low, folder, label, (112, 116, 76), polygon))       # земля: спрятана, но на карте нужна
+            continue
         # модели из пака (dress_level.py): кроны кругами, дома по невидимой коробке под ними
         if "ElderboomVillage" in comp.static_mesh.get_path_name():
             if "Alder" in comp.static_mesh.get_name():
@@ -170,7 +197,11 @@ def build():
                            for i in range(12)]
                 shapes.append((o.z + e.z, o.z - e.z, folder, label, (70, 98, 58), polygon))
             continue
-        if not comp.get_editor_property("visible"):
+        if folder in ("Mountain", "Terrain", "Fall", "Trail"):
+            continue        # цельные сетки: на карте вместо них заглушки под ними
+        covered = ("Collapse_Rubble", "River_Water", "Bend_Water", "Path_Up", "Ledge", "D_Cliffs", "Big_Rock",
+                   "D_Land", "D_Shore", "Bank_", "Bridge_Deck", "Parapet", "Road_", "Path_Herb", "D_Road", "D_Trails")
+        if not comp.get_editor_property("visible") and not label.startswith(covered):
             if label.startswith("D_Houses"):
                 polygon, low, high = outline(actor)
                 shapes.append((high, low, folder, label, (132, 96, 72), polygon))
@@ -186,8 +217,14 @@ def build():
             shapes.append((high, low, folder, label, color, polygon))
     shapes.sort(key=lambda s: s[0])
 
-    world = [OUTSIDE] * (SIZE * SIZE)
+    river = river_faces()
+    world = [(112, 116, 76) if river else OUTSIDE] * (SIZE * SIZE)
     for _high, _low, _folder, _label, color, polygon in shapes:
+        if not (river and color in (WATER, WATER_COLOR)):    # старые кубы воды шире настоящей реки
+            fill(world, polygon, color)
+    for polygon in river:
+        fill(world, polygon, WATER_COLOR)
+    for color, polygon in overlay:
         fill(world, polygon, color)
 
     # Каменоломня: пол внутри эллипса скалы, стены там, где камень на уровне груди
@@ -200,6 +237,11 @@ def build():
             fill(mine, polygon, WATER)
         elif folder in ("Rock", "Quarry") and low <= 100 <= high:
             fill(mine, polygon, MINE_WALL)
+
+    # обходной лаз заделан: в породе он остался, но на карте его быть не должно
+    for x0, x1, y0, y1 in ((-1200, -1100, -5600, -5200), (-1200, 600, -5800, -5600), (-500, -100, -6100, -5800),
+                           (600, 1100, -5700, -5600)):
+        fill(mine, [(x0 - 10, y0 - 10), (x1 + 10, y0 - 10), (x1 + 10, y1 + 10), (x0 - 10, y1 + 10)], MINE_WALL)
 
     # логово лежит ниже: отдельная картинка, когда герой внизу
     lair = [OUTSIDE] * (SIZE * SIZE)
