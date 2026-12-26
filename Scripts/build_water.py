@@ -1,0 +1,454 @@
+"""Материалы воды (река с течением, водопад), латуни колокольчиков и меловой доски.
+
+Запуск: Tools -> Execute Python Script. Потом dress_level.py, он их назначает.
+Текстур для воды нет: волны и пена считаются в коде материала.
+"""
+import os
+
+import unreal
+
+lib = unreal.MaterialEditingLibrary
+eal = unreal.EditorAssetLibrary
+
+NOISE = """
+struct F {
+    float h(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+    float n(float2 p) {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3 - 2 * f);
+        return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + float2(1, 1)), f.x), f.y);
+    }
+    float wave(float2 p, float t) {
+        return n((p + float2(0, -t * 70)) / 180) + 0.5 * n((p + float2(t * 14, -t * 110)) / 70)
+             + 0.25 * n((p + float2(-t * 20, -t * 90)) / 29);
+    }
+} f;
+"""
+
+RIVER_COLOR = NOISE + """
+float2 p = WP.xy;
+float w = f.wave(p, T) / 1.75;
+float3 col = lerp(float3(0.004, 0.02, 0.018), float3(0.022, 0.065, 0.05), w);
+float streak = f.n(float2(p.x / 45, (p.y - T * 120) / 420)) * f.n(float2(p.x / 19 + 7, (p.y - T * 150) / 120));
+return lerp(col, float3(0.035, 0.085, 0.07), smoothstep(0.62, 0.95, streak));
+"""
+
+RIVER_NORMAL = NOISE + """
+float2 p = WP.xy;
+float e = 6;
+float h0 = f.wave(p, T);
+float dx = f.wave(p + float2(e, 0), T) - h0;
+float dy = f.wave(p + float2(0, e), T) - h0;
+return normalize(float3(-dx * 3.2, -dy * 3.2, 1));
+"""
+
+FALL_COLOR = NOISE + """
+float s = f.n(float2(WP.x / 22, (WP.z + T * 420) / 160)) * 0.65 + f.n(float2(WP.x / 8, (WP.z + T * 560) / 60)) * 0.35;
+return lerp(float3(0.02, 0.09, 0.09), float3(0.42, 0.52, 0.52), smoothstep(0.45, 0.85, s));
+"""
+
+RAPIDS_COLOR = NOISE + """
+float2 p = WP.xy;
+float s = f.n(float2(p.x / 55, (p.y - T * 260) / 190)) * 0.6 + f.n(float2(p.x / 21 + 3, (p.y - T * 380) / 70)) * 0.4;
+return lerp(float3(0.012, 0.055, 0.048), float3(0.38, 0.47, 0.45), smoothstep(0.48, 0.82, s));
+"""
+
+HASH = """
+struct G {
+    float h(float3 p) {
+        p = frac(p * 0.3183099 + float3(0.71, 0.113, 0.419)) * 17;
+        return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+    }
+    float n(float3 p) {
+        float3 i = floor(p), q = frac(p);
+        q = q * q * (3 - 2 * q);
+        return lerp(lerp(lerp(h(i), h(i + float3(1,0,0)), q.x), lerp(h(i + float3(0,1,0)), h(i + float3(1,1,0)), q.x), q.y),
+                    lerp(lerp(h(i + float3(0,0,1)), h(i + float3(1,0,1)), q.x), lerp(h(i + float3(0,1,1)), h(i + float3(1,1,1)), q.x), q.y), q.z);
+    }
+} g;
+"""
+
+GRASS = """
+float3 grass = lerp(float3(0.028, 0.045, 0.012), float3(0.105, 0.095, 0.032), g.n(WP / 420) * 0.7 + g.n(WP / 130) * 0.3);
+grass *= 0.75 + 0.5 * g.n(WP / 37);
+"""
+
+TRIPLANAR = """
+float3 w = pow(abs(N), 4);
+w /= w.x + w.y + w.z;
+"""
+
+CLIFF_COLOR = HASH + TRIPLANAR + """
+float3 c = Tex.Sample(TexSampler, WP.yz / 520).rgb * w.x + Tex.Sample(TexSampler, WP.xz / 520).rgb * w.y
+         + Tex.Sample(TexSampler, WP.xy / 520).rgb * w.z;
+float grey = dot(c, float3(0.3, 0.59, 0.11));
+c = lerp(grey.xxx, c, 0.3) * float3(0.8, 0.76, 0.7);
+c *= 0.7 + 0.55 * g.n(WP / 330) + 0.15 * (g.n(WP / float3(900, 900, 90)) - 0.5);
+float moss = smoothstep(0.55, 0.9, N.z) * smoothstep(0.38, 0.62, g.n(WP / 190) * 0.7 + g.n(WP / 45) * 0.3);
+return lerp(c, float3(0.03, 0.05, 0.012) * (0.7 + 0.8 * g.n(WP / 23)), moss);
+"""
+
+CLIFF_NORMAL = TRIPLANAR + """
+float2 a = Tex.Sample(TexSampler, WP.yz / 520).rg * 2 - 1;
+float2 b = Tex.Sample(TexSampler, WP.xz / 520).rg * 2 - 1;
+float2 c = Tex.Sample(TexSampler, WP.xy / 520).rg * 2 - 1;
+float3 d = float3(0, a.x, -a.y) * w.x + float3(b.x, 0, -b.y) * w.y + float3(c.x, c.y, 0) * w.z;
+return normalize(N + d * 1.1);
+"""
+
+# трава: пятна цвета плюс зерно настоящей текстуры, чтобы земля не была гладкой
+TERRAIN_NORMAL = TRIPLANAR + """
+float2 a = Tex.Sample(TexSampler, WP.xy / 190).rg * 2 - 1;
+float2 b = Tex.Sample(TexSampler, WP.xy / 610 + 0.37).rg * 2 - 1;
+return normalize(N + float3(a.x + b.x, -a.y - b.y, 0) * 0.75);
+"""
+
+ROAD_COLOR = HASH + """
+float3 c = Tex.Sample(TexSampler, WP.xy / 240).rgb;
+float lum = dot(c, float3(0.3, 0.59, 0.11));
+c = lerp(lum.xxx, c, 0.2) * float3(0.33, 0.28, 0.21);
+c *= 0.7 + 0.5 * g.n(WP / 170) + 0.3 * (g.n(WP / 38) - 0.5);
+return lerp(c, c * 1.35, smoothstep(0.55, 0.8, g.n(WP / 23)) * 0.5);
+"""
+
+ROCK_PATH_COLOR = HASH + TRIPLANAR + """
+float3 c = Tex.Sample(TexSampler, WP.yz / 300).rgb * w.x + Tex.Sample(TexSampler, WP.xz / 300).rgb * w.y
+         + Tex.Sample(TexSampler, WP.xy / 300).rgb * w.z;
+c = lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 0.3) * float3(0.92, 0.86, 0.76);
+return c * (0.7 + 0.5 * g.n(WP / 150) + 0.2 * (g.n(WP / 35) - 0.5));
+"""
+
+TERRAIN_COLOR = HASH + GRASS + """
+grass *= 0.55 + 2.2 * dot(Tex.Sample(TexSampler, WP.xy / 190).rgb, float3(0.3, 0.59, 0.11));
+float h = UV.x * 1000 + (g.n(WP / 140) - 0.5) * 110 + (g.n(WP / 40) - 0.5) * 30;
+float3 gravel = Tex.Sample(TexSampler, WP.xy / 380).rgb * (0.65 + 0.3 * g.n(WP / 260));
+gravel = lerp(dot(gravel, float3(0.3, 0.59, 0.11)).xxx, gravel, 0.18) * float3(0.62, 0.58, 0.5);
+gravel *= lerp(0.65, 1.0, smoothstep(5, 55, UV.x * 1000));
+return lerp(gravel, grass, smoothstep(70, 165, h));
+"""
+
+GRASS_COLOR = HASH + GRASS + "return grass;"
+
+SOIL_COLOR = HASH + """
+float3 c = Tex.Sample(TexSampler, WP.xy / 300).rgb;
+return c * (0.7 + 0.5 * g.n(WP / 180));
+"""
+
+STREAM_COLOR = NOISE + """
+float2 p = WP.xy;
+float w = f.wave(p, T) / 1.75;
+float3 col = lerp(float3(0.004, 0.02, 0.018), float3(0.022, 0.065, 0.05), w);
+float slope = smoothstep(0.004, 0.05, 1 - N.z);
+float s = f.n(float2(p.x / 48, (p.y - T * 240) / 170)) * 0.6 + f.n(float2(p.x / 19 + 3, (p.y - T * 340) / 60)) * 0.4;
+float foam = slope * smoothstep(0.42, 0.78, s) + 0.18 * slope;
+float2 q = (p - float2(0, -3080)) / float2(520, 330);
+foam += saturate(1 - length(q)) * smoothstep(0.3, 0.7, f.n(p / 26 + float2(0, -T * 4)) * 0.6 + f.n(p / 70 + float2(T, -T)) * 0.4) * 1.6;
+return lerp(col, float3(0.4, 0.48, 0.47), saturate(foam));
+"""
+
+STREAM_NORMAL = NOISE + """
+float2 p = WP.xy;
+float e = 6;
+float h0 = f.wave(p, T);
+float dx = f.wave(p + float2(e, 0), T) - h0;
+float dy = f.wave(p + float2(0, e), T) - h0;
+return normalize(N + float3(-dx * 3.2, -dy * 3.2, 0));
+"""
+
+FALLING_ALPHA = NOISE + """
+float edge = smoothstep(0.0, 0.2, UV.x) * smoothstep(0.0, 0.2, 1 - UV.x);
+float s = f.n(float2(UV.x * 26, UV.y * 5 - T * 2.1)) * 0.6 + f.n(float2(UV.x * 61 + 4, UV.y * 13 - T * 3.4)) * 0.4;
+return edge * saturate(smoothstep(0.22, 0.75, s) * 0.95 + 0.12);
+"""
+
+SPRAY_MOVE = """
+float3 c = floor(WP / 10) * 10 + 5;
+float h1 = frac(sin(dot(c, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+float h2 = frac(h1 * 17.31 + 0.23), h3 = frac(h1 * 71.77 + 0.61);
+float mist = step(1.5, UV.x);
+float2 corner = float2(UV.x - 2 * mist, UV.y) - 0.5;
+float3 move;
+float size;
+if (mist > 0.5) {
+    float age = frac(T * 0.09 + h1);
+    move = float3((h2 - 0.5) * 150 * age, 240 * age, 260 * age * h3);
+    size = 90 + 250 * age;
+} else {
+    float t = frac(T * 1.3 + h1) * 0.75;
+    move = float3((h2 - 0.5) * 220 * t, (h3 - 0.3) * 240 * t, (230 + 190 * h3) * t - 620 * t * t);
+    size = 5 + 11 * h2;
+}
+return c - WP + move + (View.ViewRight * corner.x + View.ViewUp * corner.y) * size;
+"""
+
+SPRAY_FADE = """
+float3 c = floor(WP / 10) * 10 + 5;
+float h1 = frac(sin(dot(c, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+float mist = step(1.5, UV.x);
+float age = mist > 0.5 ? frac(T * 0.09 + h1) : frac(T * 1.3 + h1);
+return mist > 0.5 ? 0.13 * sin(age * 3.14159) : 0.75 * (1 - age);
+"""
+
+CAVE_COLOR = HASH + TRIPLANAR + """
+float3 c = Tex.Sample(TexSampler, WP.yz / 430).rgb * w.x + Tex.Sample(TexSampler, WP.xz / 430).rgb * w.y
+         + Tex.Sample(TexSampler, WP.xy / 430).rgb * w.z;
+c = lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 0.35) * float3(0.55, 0.5, 0.45);
+return c * (0.6 + 0.65 * g.n(WP / 240) + 0.25 * (g.n(WP / float3(500, 500, 60)) - 0.5));
+"""
+
+MASONRY_COLOR = HASH + TRIPLANAR + """
+float2 uv = w.x > w.y && w.x > w.z ? WP.yz : (w.y > w.z ? WP.xz : WP.xy);
+float2 q = uv / float2(74, 36);
+q.x += 0.5 * frac(floor(q.y) * 0.5) * 2 + 0.22 * g.n(float3(floor(q.y) * 7.3, 0, 0));
+q += float2(g.n(WP / 60) - 0.5, g.n(WP / 45 + 5) - 0.5) * 0.12;
+float2 cell = floor(q), f = frac(q);
+float gap = min(min(f.x, 1 - f.x) * 2.05, min(f.y, 1 - f.y));
+float stone = smoothstep(0.02, 0.11, gap);
+float3 c = Tex.Sample(TexSampler, uv / 260 + g.h(float3(cell, 3)) ).rgb;
+c = lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 0.3) * float3(0.62, 0.58, 0.52);
+c *= 0.55 + 0.85 * g.h(float3(cell, 1));
+c = lerp(float3(0.045, 0.04, 0.032), c, stone);
+float moss = smoothstep(0.55, 0.8, g.n(WP / 130) * 0.7 + g.n(WP / 31) * 0.3) * smoothstep(-40, -220, WP.z);
+return lerp(c, float3(0.02, 0.035, 0.01), moss);
+"""
+
+DIRT_COLOR = HASH + TRIPLANAR + """
+float3 c = Tex.Sample(TexSampler, WP.yz / 260).rgb * w.x + Tex.Sample(TexSampler, WP.xz / 260).rgb * w.y
+         + Tex.Sample(TexSampler, WP.xy / 260).rgb * w.z;
+c = lerp(dot(c, float3(0.3, 0.59, 0.11)).xxx, c, 0.25) * float3(0.34, 0.3, 0.23);
+return c * (0.65 + 0.6 * g.n(WP / 170) + 0.2 * (g.n(WP / 40) - 0.5));
+"""
+
+
+def node(mat, code, y, names, out=unreal.CustomMaterialOutputType.CMOT_FLOAT3, textures=None):
+    """Custom-узел с входами по именам: WP, T, N, UV, Tex."""
+    made = lib.create_material_expression(mat, unreal.MaterialExpressionCustom, -350, y)
+    inputs = []
+    for name in names:
+        item = unreal.CustomInput()
+        item.set_editor_property("input_name", name)
+        inputs.append(item)
+    made.set_editor_property("inputs", inputs)
+    made.set_editor_property("output_type", out)
+    made.set_editor_property("code", code)
+    kinds = {"WP": unreal.MaterialExpressionWorldPosition, "T": unreal.MaterialExpressionTime,
+             "N": unreal.MaterialExpressionVertexNormalWS, "UV": unreal.MaterialExpressionTextureCoordinate,
+             "Tex": unreal.MaterialExpressionTextureObject}
+    for k, name in enumerate(names):
+        src = lib.create_material_expression(mat, kinds[name], -750, y + k * 90)
+        if name == "Tex":
+            src.set_editor_property("texture", unreal.load_asset(textures))
+            if "_N" in textures.rsplit("/", 1)[1][-2:]:
+                src.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        if name == "WP" and code in (SPRAY_MOVE, SPRAY_FADE):
+            src.set_editor_property("world_position_shader_offset",
+                                    unreal.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS)
+        lib.connect_material_expressions(src, "", made, name)
+    return made
+
+
+def terrain_materials():
+    P = unreal.MaterialProperty
+    mine = "/Game/Scene_OldMine/Assets/Megascans/"
+    gravel = mine + "Surfaces/Desert_Western_Ground_Gravel_Slate_01/T_Desert_Western_Ground_Gravel_Slate_01_D"
+    soil = mine + "3D_Assets/Coa_Har_Patch_Ground_Coarse_01/T_Coa_Har_Patch_Ground_Coarse_01_D"
+    float1 = unreal.CustomMaterialOutputType.CMOT_FLOAT1
+
+    def flat(path):
+        """Копия без виртуальной подкачки (Custom-узел её не читает). Лежит в Content/Fab, вне Git."""
+        copy = "/Game/Fab/TerrainCopies/" + path.rsplit("/", 1)[1]
+        if not eal.does_asset_exist(copy):
+            eal.duplicate_asset(path, copy)
+            made = unreal.load_asset(copy)
+            made.set_editor_property("virtual_texture_streaming", False)
+            eal.save_loaded_asset(made)
+        return copy
+
+    gravel, soil = flat(gravel), flat(soil)
+    wall = mine + "Surfaces/Wall_Mine_Rock_01/T_Wall_Mine_Rock_01_"      # бесшовная, в отличие от развёрток камней
+    rock_d, rock_n = flat(wall + "D"), flat(wall + "N")
+
+    def world(mat):
+        mat.set_editor_property("tangent_space_normal", False)
+
+    grain_n = flat(mine + "Surfaces/Desert_Western_Ground_Gravel_Slate_01/T_Desert_Western_Ground_Gravel_Slate_01_N")
+
+    def surfaced(name, color, extra, tex, normal, rough):
+        m = fresh(name)
+        world(m)
+        lib.connect_material_property(node(m, color, 0, extra, textures=tex), "", P.MP_BASE_COLOR)
+        lib.connect_material_property(node(m, normal[0], 400, ("WP", "N", "Tex"), textures=normal[1]), "", P.MP_NORMAL)
+        constant(m, rough, P.MP_ROUGHNESS, 800)
+        done(m)
+
+    surfaced("M_Terrain", TERRAIN_COLOR, ("WP", "UV", "Tex"), gravel, (TERRAIN_NORMAL, grain_n), 0.95)
+    surfaced("M_Road", ROAD_COLOR, ("WP", "Tex"), gravel, (TERRAIN_NORMAL, grain_n), 0.93)
+    surfaced("M_TrailRock", ROCK_PATH_COLOR, ("WP", "N", "Tex"), rock_d, (CLIFF_NORMAL, rock_n), 0.9)
+
+    m = fresh("M_Cliff")
+    world(m)
+    lib.connect_material_property(node(m, CLIFF_COLOR, 0, ("WP", "N", "Tex"), textures=rock_d), "", P.MP_BASE_COLOR)
+    lib.connect_material_property(node(m, CLIFF_NORMAL, 400, ("WP", "N", "Tex"), textures=rock_n), "", P.MP_NORMAL)
+    constant(m, 0.92, P.MP_ROUGHNESS, 800)
+    done(m)
+
+    for name, code, extra, tex in (("M_Grass", GRASS_COLOR, ("WP",), None),
+                                   ("M_TrailDirt", DIRT_COLOR, ("WP", "N", "Tex"), gravel)):
+        m = fresh(name)
+        lib.connect_material_property(node(m, code, 0, extra, textures=tex), "", P.MP_BASE_COLOR)
+        constant(m, 0.95, P.MP_ROUGHNESS, 500)
+        done(m)
+
+    for name, code in (("M_CaveRock", CAVE_COLOR), ("M_Masonry", MASONRY_COLOR)):
+        m = fresh(name)
+        world(m)
+        lib.connect_material_property(node(m, code, 0, ("WP", "N", "Tex"), textures=rock_d), "", P.MP_BASE_COLOR)
+        lib.connect_material_property(node(m, CLIFF_NORMAL, 400, ("WP", "N", "Tex"), textures=rock_n), "",
+                                      P.MP_NORMAL)
+        constant(m, 0.9, P.MP_ROUGHNESS, 800)
+        done(m)
+
+    m = fresh("M_Stream")
+    world(m)
+    lib.connect_material_property(node(m, STREAM_COLOR, 0, ("WP", "T", "N")), "", P.MP_BASE_COLOR)
+    lib.connect_material_property(node(m, STREAM_NORMAL, 400, ("WP", "T", "N")), "", P.MP_NORMAL)
+    constant(m, 0.12, P.MP_ROUGHNESS, 800)
+    done(m)
+
+    m = fresh("M_Falling")
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided", True)
+    lib.connect_material_property(node(m, FALL_COLOR, 0, ("WP", "T")), "", P.MP_BASE_COLOR)
+    lib.connect_material_property(node(m, FALLING_ALPHA, 400, ("UV", "T"), float1), "", P.MP_OPACITY)
+    constant(m, (0.03, 0.05, 0.055), P.MP_EMISSIVE_COLOR, 700)
+    constant(m, 0.25, P.MP_ROUGHNESS, 800)
+    done(m)
+
+    m = fresh("M_Spray")
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("two_sided", True)
+    constant(m, (0.2, 0.24, 0.26), P.MP_EMISSIVE_COLOR, 0)
+    lib.connect_material_property(node(m, SPRAY_MOVE, 200, ("WP", "UV", "T")), "", P.MP_WORLD_POSITION_OFFSET)
+    fade = node(m, SPRAY_FADE, 600, ("WP", "UV", "T"), float1)
+    through = lib.create_material_expression(m, unreal.MaterialExpressionVertexInterpolator, -100, 600)
+    lib.connect_material_expressions(fade, "", through, "")
+    soft = lib.create_material_expression(m, unreal.MaterialExpressionCustom, -100, 900)
+    inputs = []
+    for name in ("UV", "A"):
+        item = unreal.CustomInput()
+        item.set_editor_property("input_name", name)
+        inputs.append(item)
+    soft.set_editor_property("inputs", inputs)
+    soft.set_editor_property("output_type", float1)
+    soft.set_editor_property("code", "float2 q = float2(UV.x - 2 * step(1.5, UV.x), UV.y) - 0.5;\n"
+                                     "float d = saturate(1 - length(q) * 2);\nreturn A * d * d * 2;")
+    uv = lib.create_material_expression(m, unreal.MaterialExpressionTextureCoordinate, -400, 900)
+    lib.connect_material_expressions(uv, "", soft, "UV")
+    lib.connect_material_expressions(through, "", soft, "A")
+    lib.connect_material_property(soft, "", P.MP_OPACITY)
+    done(m)
+
+
+def fresh(name):
+    path = "/Game/Greybox/" + name
+    mat = unreal.load_asset(path) if eal.does_asset_exist(path) else \
+        unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, "/Game/Greybox", unreal.Material,
+                                                                 unreal.MaterialFactoryNew())
+    lib.delete_all_material_expressions(mat)
+    return mat
+
+
+def custom(mat, code, y):
+    node = lib.create_material_expression(mat, unreal.MaterialExpressionCustom, -350, y)
+    inputs = []
+    for name in ("WP", "T"):
+        item = unreal.CustomInput()
+        item.set_editor_property("input_name", name)
+        inputs.append(item)
+    node.set_editor_property("inputs", inputs)
+    node.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    node.set_editor_property("code", code)
+    wp = lib.create_material_expression(mat, unreal.MaterialExpressionWorldPosition, -700, y)
+    time = lib.create_material_expression(mat, unreal.MaterialExpressionTime, -700, y + 120)
+    lib.connect_material_expressions(wp, "", node, "WP")
+    lib.connect_material_expressions(time, "", node, "T")
+    return node
+
+
+def constant(mat, value, prop, y):
+    if isinstance(value, tuple):
+        node = lib.create_material_expression(mat, unreal.MaterialExpressionConstant3Vector, -350, y)
+        node.set_editor_property("constant", unreal.LinearColor(*value, 1.0))
+    else:
+        node = lib.create_material_expression(mat, unreal.MaterialExpressionConstant, -350, y)
+        node.set_editor_property("r", value)
+    lib.connect_material_property(node, "", prop)
+
+
+def done(mat):
+    lib.recompile_material(mat)
+    eal.save_loaded_asset(mat)
+
+
+def build():
+    river = fresh("M_River")
+    river.set_editor_property("tangent_space_normal", False)
+    lib.connect_material_property(custom(river, RIVER_COLOR, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    lib.connect_material_property(custom(river, RIVER_NORMAL, 300), "", unreal.MaterialProperty.MP_NORMAL)
+    constant(river, 0.09, unreal.MaterialProperty.MP_ROUGHNESS, 600)
+    done(river)
+
+    fall = fresh("M_Fall")
+    color = custom(fall, FALL_COLOR, 0)
+    lib.connect_material_property(color, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    dim = lib.create_material_expression(fall, unreal.MaterialExpressionMultiply, -100, 250)
+    dim.set_editor_property("const_b", 0.12)
+    lib.connect_material_expressions(color, "", dim, "A")
+    lib.connect_material_property(dim, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    constant(fall, 0.2, unreal.MaterialProperty.MP_ROUGHNESS, 400)
+    done(fall)
+
+    rapids = fresh("M_Rapids")
+    rapids.set_editor_property("tangent_space_normal", False)
+    lib.connect_material_property(custom(rapids, RAPIDS_COLOR, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
+    lib.connect_material_property(custom(rapids, RIVER_NORMAL, 300), "", unreal.MaterialProperty.MP_NORMAL)
+    constant(rapids, 0.15, unreal.MaterialProperty.MP_ROUGHNESS, 600)
+    done(rapids)
+
+    brass = fresh("M_Brass")
+    constant(brass, (0.42, 0.27, 0.09), unreal.MaterialProperty.MP_BASE_COLOR, 0)
+    constant(brass, 1.0, unreal.MaterialProperty.MP_METALLIC, 150)
+    constant(brass, 0.32, unreal.MaterialProperty.MP_ROUGHNESS, 250)
+    constant(brass, (0.02, 0.013, 0.004), unreal.MaterialProperty.MP_EMISSIVE_COLOR, 350)
+    done(brass)
+
+    blood = fresh("M_Blood")
+    constant(blood, (0.05, 0.002, 0.001), unreal.MaterialProperty.MP_BASE_COLOR, 0)
+    constant(blood, 0.45, unreal.MaterialProperty.MP_ROUGHNESS, 150)
+    constant(blood, 0.1, unreal.MaterialProperty.MP_SPECULAR, 250)
+    done(blood)
+
+    terrain_materials()
+
+    # доска: надпись нарисована заранее (Scripts/board.png), шрифты UE не знают кириллицу
+    here = os.path.dirname(unreal.Paths.convert_relative_path_to_full(unreal.Paths.get_project_file_path()))
+    task = unreal.AssetImportTask()
+    task.filename = os.path.join(here, "Scripts", "board.png")
+    task.destination_path, task.destination_name = "/Game/UI", "T_Board"
+    task.automated, task.replace_existing, task.save = True, True, True
+    unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
+
+    board = fresh("M_Board")
+    sample = lib.create_material_expression(board, unreal.MaterialExpressionTextureSample, -400, 0)
+    sample.set_editor_property("texture", unreal.load_asset("/Game/UI/T_Board"))
+    lib.connect_material_property(sample, "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+    glow = lib.create_material_expression(board, unreal.MaterialExpressionMultiply, -150, 200)
+    glow.set_editor_property("const_b", 0.35)
+    lib.connect_material_expressions(sample, "RGB", glow, "A")
+    lib.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    constant(board, 0.9, unreal.MaterialProperty.MP_ROUGHNESS, 400)
+    done(board)
+
+
+build()
