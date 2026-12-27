@@ -259,8 +259,67 @@ paper *= lerp(0.6, 1.0, smoothstep(0.0, 0.035, d.x));
 return float4(lerp(float3(0.015, 0.01, 0.006), paper, page), 0.985);
 """
 
+# лист записки: рваные края, пожелтевшая бумага, пятна и сгиб
+NOTE_PAPER = """
+struct F {
+    float h(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+    float n(float2 p) { float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
+        return lerp(lerp(h(i), h(i + float2(1, 0)), f.x), lerp(h(i + float2(0, 1)), h(i + 1), f.x), f.y); }
+    float fbm(float2 p) { return n(p) * 0.55 + n(p * 2.7 + 7.1) * 0.3 + n(p * 7.3 + 3.7) * 0.15; }
+}; F f;
+float2 p = UV * float2(860, 620);
+float2 q = min(p, float2(860, 620) - p);
+float along = q.x < q.y ? p.y : p.x + 900;
+float bite = 7 + 15 * f.fbm(float2(along / 46, q.x < q.y ? 3 : 11)) + 20 * smoothstep(0.66, 0.9, f.n(float2(along / 90, 5)));
+float e = min(q.x, q.y) - bite + (f.n(p / 3.5) - 0.5) * 5;
+float3 paper = float3(0.56, 0.43, 0.23);
+paper *= 0.86 + 0.24 * f.fbm(p / 120) + 0.07 * (f.n(p / 2.2) - 0.5) + 0.05 * (f.n(p * float2(0.05, 0.7)) - 0.5);
+paper *= 1 - 0.22 * smoothstep(0.55, 0.75, f.fbm(p / 60 + 31)) * f.n(p / 25);
+paper = lerp(float3(0.13, 0.065, 0.022), paper, smoothstep(0, 46, e + (f.fbm(p / 34) - 0.5) * 26));
+paper *= 1 - 0.16 * exp(-abs(p.y - 322 - 3 * sin(p.x / 140)) / 3.0);
+paper += 0.05 * exp(-abs(p.y - 327 - 3 * sin(p.x / 140)) / 3.0);
+return float4(paper, smoothstep(-0.8, 0.8, e));
+"""
+
+
+def note_window():
+    """Окно записки: вместо тёмной плашки рваный лист и чернила."""
+    build("M_NotePaper", NOTE_PAPER)
+    path = "/Game/UI/WBP_Note"
+    widget = unreal.load_asset(path)
+    name = path + ".WBP_Note:WidgetTree."
+    panel = unreal.load_object(None, name + "Panel")
+    brush = panel.get_editor_property("background")
+    brush.set_editor_property("resource_object", unreal.load_asset("/Game/UI/M_NotePaper"))
+    panel.modify()
+    panel.set_brush(brush)
+    panel.set_brush_color(unreal.LinearColor(1, 1, 1, 1))
+    panel.set_padding(unreal.Margin(68, 54, 64, 46))
+    slot = panel.slot
+    layout = slot.get_editor_property("layout_data")
+    offsets = layout.get_editor_property("offsets")
+    offsets.right, offsets.bottom = 860.0, 620.0        # самая длинная записка помещается с запасом
+    layout.set_editor_property("offsets", offsets)
+    slot.modify()
+    slot.set_editor_property("layout_data", layout)
+    for key, color in (("TitleText", (0.085, 0.016, 0.006)), ("BodyText", (0.028, 0.014, 0.006)),
+                       ("HintText", (0.11, 0.06, 0.022))):
+        text = unreal.load_object(None, name + key)
+        text.modify()
+        text.set_color_and_opacity(unreal.SlateColor(specified_color=unreal.LinearColor(*color, 1.0)))
+        text.set_shadow_color_and_opacity(unreal.LinearColor(0, 0, 0, 0))
+        hand = "/Game/UI/Fonts/F_MarckScript"       # рукописный, OFL (Content/UI/Fonts/OFL_MarckScript.txt)
+        if EAL.does_asset_exist(hand):
+            font = text.get_editor_property("font")
+            font.set_editor_property("font_object", unreal.load_asset(hand))
+            font.set_editor_property("size", {"TitleText": 36, "BodyText": 23, "HintText": 19}[key])
+            text.set_font(font)
+    unreal.BlueprintEditorLibrary.compile_blueprint(widget)
+    EAL.save_loaded_asset(widget, only_if_is_dirty=False)
+
 
 def main():
+    note_window()
     build_icons()
     build("M_Minimap", MINIMAP, MAPS, (("CenterU", 0.5), ("CenterV", 0.5), ("Angle", 0.0),
                                        ("Span", 0.233333), ("Inside", 0.0), ("AreaU", 0.0),
