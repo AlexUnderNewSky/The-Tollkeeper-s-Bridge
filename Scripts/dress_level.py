@@ -189,6 +189,10 @@ def materials():
         mel.update_material_instance(mi)
         eal.save_asset(path, only_if_is_dirty=False)
         out[name] = mi
+    for name, path in (("Grass", "/Game/Greybox/M_Grass"), ("Dirt", "/Game/Greybox/M_TrailDirt"),
+                       ("Smoke", "/Game/Greybox/M_Smoke")):
+        if eal.does_asset_exist(path):          # настоящие поверхности из build_water.py
+            out[name] = unreal.load_asset(path)
     return out
 
 
@@ -329,12 +333,118 @@ class Builder:
 
     def stone(self, x, y, z, i, size):
         rot = unreal.Rotator(pitch=rnd(i, 3) * 30 - 15, yaw=rnd(i, 4) * 360, roll=rnd(i, 5) * 30 - 15)
-        self.mesh("Stones", BALL, (x, y, z + size * 0.04),
-                  (size, size * (0.5 + rnd(i, 7) * 0.4), size * 0.38), "Rock", rot)
+        if HAS_MINE:
+            path = om("For_Tro_Rock_S_03")
+            box = pack_mesh(path).get_bounding_box()
+            k = size / max(box.max.x - box.min.x, box.max.y - box.min.y)
+            self.prop("Stones", path, (x, y, z - size * 0.06), scale=(k, k, k), rot=rot, solid=True)
+        else:
+            self.mesh("Stones", BALL, (x, y, z + size * 0.04),
+                      (size, size * (0.5 + rnd(i, 7) * 0.4), size * 0.38), "Rock", rot)
         if HAS_PACK:   # трава у подножия прячет гладкий край
             for k in range(3):
                 a = rnd(i, 96 + k) * 6.28
                 tuft(self, x + math.cos(a) * size * 0.45, y + math.sin(a) * size * 0.45, z, i + k)
+
+
+FAB = "/Game/Fab/"
+SCANNED = FAB + "Megascans/3D/"
+BONES = (SCANNED + "Ram_Leg_Bone_tiiieh1fa/Medium/tiiieh1fa_tier_2/StaticMeshes/tiiieh1fa_tier_2",
+         SCANNED + "Animal_Leg_Bone_vd5jei1aa/Medium/vd5jei1aa_tier_2/StaticMeshes/vd5jei1aa_tier_2")
+CROSS = SCANNED + "Wooden_Grave_Cross_ueqiejgfa/Medium/SM_ueqiejgfa_tier_2/StaticMeshes/SM_ueqiejgfa_tier_2"
+BOOT = FAB + "Leather_boot/model/StaticMeshes/model"
+BELL = FAB + "Hanging_bell/sm_hangingbell/StaticMeshes/sm_hangingbell"
+SCARECROW = FAB + "Scarecrow/scarecrow/StaticMeshes/scarecrow"
+SIGN = FAB + "Wooden_Sign_With_Roof/Village_Sign/StaticMeshes/Village_Sign"
+SKELETON = "/Game/Human_Skeleton/Meshes/Merged/SK_Human_Skeleton"
+
+
+def has(path):
+    return eal.does_asset_exist(path)
+
+
+def placed(b, folder, path, rot, solid=False):
+    """Статичная или скелетная модель, пока без размера и места."""
+    b.n += 1
+    asset = unreal.load_asset(path)
+    skinned = isinstance(asset, unreal.SkeletalMesh)
+    actor = actors.spawn_actor_from_class(unreal.SkeletalMeshActor if skinned else unreal.StaticMeshActor,
+                                          unreal.Vector(0, 0, 0), rot)
+    comp = actor.skeletal_mesh_component if skinned else actor.static_mesh_component
+    if skinned:
+        comp.set_skinned_asset_and_update(asset)
+    else:
+        comp.set_static_mesh(asset)
+    if not solid:
+        comp.set_collision_profile_name("NoCollision")
+    actor.set_actor_label("D_%s_%04d" % (folder, b.n))
+    actor.set_folder_path(FOLDER + folder)
+    actor.set_editor_property("tags", [unreal.Name(TAG)])
+    return actor
+
+
+def settle_at(actor, x, y, low):
+    middle, extent = actor.get_actor_bounds(False)
+    at = actor.get_actor_location()
+    actor.set_actor_location(unreal.Vector(at.x + x - middle.x, at.y + y - middle.y, at.z + low - (middle.z - extent.z)),
+                             False, False)
+    return actor
+
+
+def upright(b, folder, path, x, y, low, height, yaw, solid=False):
+    actor = placed(b, folder, path, unreal.Rotator(pitch=0, yaw=yaw, roll=0), solid)
+    _, extent = actor.get_actor_bounds(False)
+    k = height / (extent.z * 2)
+    actor.set_actor_scale3d(unreal.Vector(k, k, k))
+    return settle_at(actor, x, y, low)
+
+
+def lay(b, folder, path, x, y, low, length, yaw):
+    """Кладёт модель плашмя: самой тонкой стороной вверх, длинной - вдоль yaw."""
+    actor = placed(b, folder, path, unreal.Rotator())
+    _, e = actor.get_actor_bounds(False)
+    thin = min((e.x, 0), (e.y, 1), (e.z, 2))[1]
+    roll, pitch = (0, 90) if thin == 0 else ((90, 0) if thin == 1 else (0, 0))
+    actor.set_actor_rotation(unreal.Rotator(pitch=pitch, yaw=0, roll=roll), False)
+    _, e = actor.get_actor_bounds(False)
+    actor.set_actor_rotation(unreal.Rotator(pitch=pitch, yaw=yaw + (90 if e.y > e.x else 0), roll=roll), False)
+    k = length / (max(e.x, e.y) * 2)
+    actor.set_actor_scale3d(unreal.Vector(k, k, k))
+    return settle_at(actor, x, y, low)
+
+
+def real_props(b, found):
+    """Улики и мелочи, для которых есть модели: заглушки прячем, на их место кладём настоящее."""
+    body = found.get("Trail_5_Body")
+    if body and has(SKELETON):
+        o, e = body.get_actor_bounds(False)
+        hide(body)
+        lay(b, "Clues", SKELETON, o.x, o.y, o.z - e.z, 178, 8)
+    for label, path, length, yaw in (("Trail_2_Shoe", BOOT, 30, 35), ("Trail_4_Lantern", mv("Clutter/StreetLamp/Lamp_A"), 38, 70)):
+        actor = found.get(label)
+        if actor and has(path):
+            o, e = actor.get_actor_bounds(False)
+            hide(actor)
+            lay(b, "Clues", path, o.x, o.y, o.z - e.z, length, yaw)
+    sword = "/Game/Medieval_Assassin_Girl/Meshes/mech_separate/SKM_sword"
+    for i in (0, 1):
+        blade = found.get("Massacre_Blade_%d" % i)
+        if not blade or not has(sword):
+            continue
+        yaw = blade.get_actor_rotation().yaw
+        at = blade.get_actor_location()
+        for part in ("Blade", "Grip", "Guard"):
+            other = found.get("Massacre_%s_%d" % (part, i))
+            if other:
+                hide(other, collision=False)
+        lay(b, "Clues", sword, at.x, at.y, 2, 115, yaw)
+    post, arm = found.get("Signpost_Post"), found.get("Signpost_Arm")
+    if post and has(SIGN):
+        at = post.get_actor_location()
+        hide(post)
+        if arm:
+            hide(arm, collision=False)
+        upright(b, "Village", SIGN, at.x, at.y - 10, 0, 230, 0)
 
 
 def clear():
@@ -355,35 +465,7 @@ def build_land(b):
 
 
 def build_edges(b):
-    """Гряда холмов по краю карты и невидимая стена перед ней."""
-    sides = ((X0, None, -1), (X1, None, 1), (None, Y0, -1), (None, Y1, 1))
-    i = 0
-    for x, y, out in sides:
-        along = (Y0, Y1) if x is not None else (X0, X1)
-        pos = along[0]
-        while pos <= along[1]:
-            i += 1
-            radius = 1500 + rnd(i, 8) * 1500
-            tall = 900 + rnd(i, 9) * 1600
-            push = radius * 0.38
-            cx = x + out * push if x is not None else pos
-            cy = y + out * push if y is not None else pos
-            river = x is None and -2400 < pos < 2400 and out < 0
-            downriver = x is None and out > 0 and -8000 < pos < -1000
-            base = 0 if cy < 1500 else -700
-            if not (river or downriver):
-                b.mesh("Edge", BALL, (cx, cy, base - tall * 0.08), (radius, radius, tall), "Grass",
-                       unreal.Rotator(pitch=0, yaw=rnd(i, 10) * 360, roll=0), shadow=False)
-                b.mesh("Edge", BALL, (cx + rnd(i, 11) * 500 - 250, cy + rnd(i, 12) * 500 - 250, base),
-                       (radius * 0.5, radius * 0.35, tall * 0.75), "Rock",
-                       unreal.Rotator(pitch=rnd(i, 13) * 24 - 12, yaw=rnd(i, 14) * 360, roll=0), shadow=False)
-                for k in range(3):
-                    tx = cx + (rnd(i, 20 + k) - 0.5) * radius * 0.5
-                    ty = cy + (rnd(i, 30 + k) - 0.5) * radius * 0.5
-                    d = math.hypot(tx - cx, ty - cy) / (radius / 2)
-                    top = base - tall * 0.08 + tall / 2 * math.sqrt(max(0, 1 - d * d))
-                    b.fir(tx, ty, top - 70, i * 7 + k, far=True)
-            pos += 850
+    """Невидимая стена по краю карты. Гряду холмов за ней строит ridge() из build_terrain.py."""
     for x, y in (((X0 - 40, X0), (Y0, Y1)), ((X1, X1 + 40), (Y0, Y1)),
                  ((X0, X1), (Y0 - 40, Y0)), ((X0, X1), (Y1, Y1 + 40))):
         wall = b.box("Edge", x, y, (-1600, 1800), "Dark", shadow=False)
@@ -396,7 +478,10 @@ def build_places(b):
     # свежие могилы за дорогой
     for i in range(14):
         x, y = -6900 + (i % 7) * 190, -1700 - (i // 7) * 330 + rnd(i, 40) * 50
-        b.box("Graves", (x - 45, x + 45), (y - 100, y + 100), (0, 18 + rnd(i, 41) * 14), "Dirt", solid=False)
+        b.mesh("Graves", BALL, (x, y, -2), (105, 215, 34 + rnd(i, 41) * 26), "Dirt", solid=False)     # холмик
+        if i % 2 == 0 and has(CROSS):
+            upright(b, "Graves", CROSS, x, y - 112, -4, 115, rnd(i, 92) * 16 - 8)
+            continue
         if HAS_PACK:
             stone = ("SM_Mossy_Gravestone_wjuvdeuqx_lod3_Var1", 1.0) if i % 3 else ("SM_Old_Gravestone_wjuvdfeqx_lod3_Var1", 0.65)
             b.prop("Graves", stone[0], (x, y - 112, 0), rnd(i, 92) * 16 - 8, (stone[1],) * 3)
@@ -408,6 +493,9 @@ def build_places(b):
         for k in range(8):
             y = cy - 420 + k * 120
             b.box("Fields", (cx - 480, cx + 480), (y - 28, y + 28), (0, 10), "Dirt", solid=False)
+        if has(SCARECROW):
+            upright(b, "Fields", SCARECROW, cx, cy, 0, 215, rnd(int(cx), 93) * 40 - 20)
+            continue
         b.box("Fields", (cx - 6, cx + 6), (cy - 6, cy + 6), (0, 190), "Wood", solid=False)
         b.box("Fields", (cx - 70, cx + 70), (cy - 5, cy + 5), (140, 152), "Wood", solid=False)
         b.mesh("Fields", BALL, (cx, cy, 205), (42, 42, 48), "Canvas", solid=False)
@@ -426,6 +514,13 @@ def build_places(b):
     for (ax, ay), (bx, by) in zip(points, points[1:]):
         b.mesh("Road", CUBE, ((ax + bx) / 2, (ay + by) / 2, 1), (math.hypot(bx - ax, by - ay) + 60, 340, 2),
                "Dirt", unreal.Rotator(pitch=0, yaw=math.degrees(math.atan2(by - ay, bx - ax)), roll=0), solid=False)
+    # деревенская дорога не кончается в поле: ведёт к сгоревшему хутору. И смычка съезда с тропой травника
+    for points, width in ((((-7900, -1900), (-8100, -3000), (-7950, -4300), (-7500, -5450), (-7000, -6150)), 290),
+                          (((-5900, 2120), (-5940, 2400), (-6060, 2660)), 200)):
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            b.mesh("Road", CUBE, ((ax + bx) / 2, (ay + by) / 2, 1), (math.hypot(bx - ax, by - ay) + 60, width, 2),
+                   "Dirt", unreal.Rotator(pitch=0, yaw=math.degrees(math.atan2(by - ay, bx - ax)), roll=0),
+                   solid=False)
     for i, x in enumerate(((5600, -560), (7600, -350), (9400, -640))):
         x, y = x
         b.box("Road", (x - 20, x + 20), (y - 20, y + 20), (0, 110), "Stone")
@@ -635,7 +730,12 @@ def quest_objects(b):
             comp.set_material(0, b.mats[QUEST_LOOK[label]])
         if label == "Quest_Well":   # вода, стойки и навес, чтобы читался как колодец
             at = actor.get_actor_location()
-            b.mesh("Well", CYL, (at.x, at.y, 91), (128, 128, 3), "Water", solid=False, shadow=False)
+            b.mesh("Well", CYL, (at.x, at.y, 40), (112, 112, 2), "Water", solid=False, shadow=False)     # глубоко в кольце
+            bucket = "/Game/MedievalVillageProps/Clutter/Bucket/Meshes/SM_Bucket_A"
+            b.box("Well", (at.x - 96, at.x + 96), (at.y - 5, at.y + 5), (196, 206), "Wood", solid=False)     # ворот
+            b.box("Well", (at.x + 17, at.x + 19), (at.y - 1, at.y + 1), (140, 196), "Dark", solid=False)     # верёвка
+            if eal.does_asset_exist(bucket):
+                upright(b, "Well", bucket, at.x + 18, at.y, 108, 34, 20)
             for dx in (-90, 90):
                 b.box("Well", (at.x + dx - 7, at.x + dx + 7), (at.y - 7, at.y + 7), (0, 230), "Wood",
                       solid=False)
@@ -1153,13 +1253,23 @@ def dress_mine(b):
         light.set_editor_property("tags", [unreal.Name(TAG)])
 
 
+def rail_line(x):
+    """Ось пути: от входа по выработке, изгибом в затопленную штольню и до заваленного выхода."""
+    k = min(1.0, max(0.0, (x + 1750.0) / 900.0))
+    return -5000.0 + 400.0 * k * k * (3 - 2 * k)
+
+
 def mine_models(b, found):
     """Рельсы, вагонетки и крепь из Old Mine поверх заглушек."""
     for side in ("L", "R"):
         hide(found["MineRail_" + side], collision=False)
-    for k in range(9):
-        b.prop("Mine", om("Ind_Min_Rail_Tracks_Wood_Modular_01", "_" + "ABC"[k % 3]), (-3200 + k * 245, -5000, 0),
-               0, (1, 0.7, 0.45), shadow=False)
+    x, k = -3200.0, 0
+    while x < 2600:
+        step = 122.5 if -1800 < x < -850 else 245.0
+        dx, dy = step, rail_line(x + step) - rail_line(x)
+        b.prop("Mine", om("Ind_Min_Rail_Tracks_Wood_Modular_01", "_" + "ABC"[k % 3]), (x, rail_line(x), 0),
+               math.degrees(math.atan2(dy, dx)), (math.hypot(dx, dy) / 245.0, 0.7, 0.45), shadow=False)
+        x, k = x + step, k + 1
     for label, name, z, yaw, size in (("Minecart_Works", "Ind_Min_Cart_Metal_Old_02", 0, 12, 0.75),
                                       ("Minecart_Lair", "Ind_Min_Cart_Metal_Old_02", 0, -20, 0.75),
                                       ("Lair_Cart_Body", "Ind_Min_Vehicle_Cart_Metal_Old_02", -350, 80, 1.0)):
@@ -1192,8 +1302,11 @@ def village_models(b, found):
     b.prop("Props", mv("Vehicles/Cart/Cart_A"), (at.x + 40, at.y, 0), 90, (0.95, 0.95, 0.95))
     for k, (dx, dy, dz) in enumerate(((-45, -28, 78), (-42, 28, 78), (8, -30, 76), (12, 26, 78), (60, -6, 76),
                                       (-18, 0, 112), (34, 2, 110))):
-        b.mesh("Props", BALL, (at.x + dx, at.y + dy, dz), (66, 48, 44), "Canvas",
-               unreal.Rotator(pitch=rnd(k, 130) * 20 - 10, yaw=rnd(k, 131) * 70 - 35, roll=0), solid=False)
+        if HAS_SACKS:
+            standing(b, "Props", SACK_LYING, at.x + dx, at.y + dy, dz - 2, 68, rnd(k, 131) * 70 - 35)
+        else:
+            b.mesh("Props", BALL, (at.x + dx, at.y + dy, dz), (66, 48, 44), "Canvas",
+                   unreal.Rotator(pitch=rnd(k, 130) * 20 - 10, yaw=rnd(k, 131) * 70 - 35, roll=0), solid=False)
 
     for n in range(1, 7):
         o, e = found["Crate_%d" % n].get_actor_bounds(False)
@@ -1237,25 +1350,113 @@ def village_models(b, found):
         b.prop("Props", mv(name), (x + dx, y + dy, z), yaw, (size, size, size))
 
 
+SCANS = "/Game/Fab/Megascans/3D/Historic_Medieval_Farm_Sack_Burlap_"
+SACK_LYING = SCANS + "01_xiwobcw/Raw/SM_xiwobcw_tier_0/StaticMeshes/SM_xiwobcw_tier_0"
+SACK_UPRIGHT = SCANS + "02_xiwoaii/Raw/SM_xiwoaii_tier_0/StaticMeshes/SM_xiwoaii_tier_0"
+HAS_SACKS = eal.does_asset_exist(SACK_LYING) and eal.does_asset_exist(SACK_UPRIGHT)
+TENT = "/Game/Fab/Medieval_Tent/medieval_tent/StaticMeshes/medieval_tent"
+
+
+def standing(b, folder, path, x, y, low, width, yaw):
+    """Модель без искажения пропорций: ширина задана, низ на высоте low, центр в (x, y)."""
+    box = pack_mesh(path).get_bounding_box()
+    scale = width / max(box.max.x - box.min.x, box.max.y - box.min.y)
+    prop = b.prop(folder, path, (x, y, low - box.min.z * scale), yaw, (scale, scale, scale))
+    middle, _ = prop.get_actor_bounds(False)
+    at = prop.get_actor_location()
+    prop.set_actor_location(unreal.Vector(at.x + x - middle.x, at.y + y - middle.y, at.z), False, False)
+    return prop
+
+
+def tents(b):
+    """Палатки лагеря роты вместо повёрнутых кубов. Только после terrain(): он двигает лагерь по высоте."""
+    if not eal.does_asset_exist(TENT):
+        return
+    for actor in list(actors.get_all_level_actors()):
+        label = actor.get_actor_label()
+        if not label.startswith("Camp_Tent_"):
+            continue
+        o, e = actor.get_actor_bounds(False)
+        k = int(label.rsplit("_", 1)[1])
+        hide(actor)
+        hit = unreal.SystemLibrary.line_trace_single(      # куб был вкопан наполовину, поэтому ищем землю лучом
+            unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world(),
+            unreal.Vector(o.x, o.y, o.z + 1500), unreal.Vector(o.x, o.y, o.z - 2000),
+            unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, False, [actor], unreal.DrawDebugTrace.NONE, True)
+        ground = hit.to_tuple()[4].z if hit else o.z
+        tent = standing(b, "Company", TENT, o.x, o.y, ground - 45, actor.get_actor_scale3d().x * 115, k * 67)
+        if eal.does_asset_exist("/Game/Greybox/M_Tent"):
+            tent.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_Tent"))
+
+
+SKULL = "/Game/Fab/SkullCut/SM_Skull"
+
+
+def skull_mesh():
+    """В паке не череп, а витрина из пяти с подписями: вырезаем второй слева и сохраняем отдельно."""
+    if eal.does_asset_exist(SKULL):
+        return True
+    path = "/Game/Fab/Free_Pack_-_Human_Skull/free_pack_human_skull/StaticMeshes/free_pack_human_skull"
+    if not eal.does_asset_exist(path):
+        return False
+    source = unreal.load_asset(path)
+    box = source.get_bounding_box()
+    middle = (box.min.x + box.max.x) / 2
+    mesh = unreal.DynamicMesh()
+    unreal.GeometryScript_AssetUtils.copy_mesh_from_static_mesh(
+        source, mesh, unreal.GeometryScriptCopyMeshFromAssetOptions(), unreal.GeometryScriptMeshReadLOD())
+    keep = unreal.Box(unreal.Vector(middle - 11.3, -20, box.min.z + 2.6), unreal.Vector(middle - 3.8, 20, 20))
+    found = unreal.GeometryScript_MeshSelection.select_mesh_elements_in_box(
+        mesh, keep, unreal.GeometryScriptMeshSelectionType.TRIANGLES, True, 3)
+    selection = found[-1] if isinstance(found, tuple) else found
+    unreal.GeometryScript_MeshEdits.delete_selected_triangles_from_mesh(mesh, selection)
+    unreal.GeometryScript_NewAssetUtils.create_new_static_mesh_asset_from_mesh(
+        mesh, SKULL, unreal.GeometryScriptCreateNewStaticMeshAssetOptions())
+    eal.save_asset(SKULL, only_if_is_dirty=False)
+    return True
+
+
+def skull(b, x, y, low, yaw, tilt=0.0):
+    prop = standing(b, "Bones", SKULL, x, y, low, 21, yaw)
+    prop.static_mesh_component.set_material(0, b.mats["Bone"])
+    if tilt:
+        prop.set_actor_rotation(unreal.Rotator(pitch=0, yaw=yaw, roll=tilt), False)
+
+
 def bones_and_bags(b, found):
-    """Моделей костей и мешков в паках нет: складываем из простых форм, чтобы не лежали кубики."""
+    """Мешки - сканы Megascans, черепа из пака. Костей нет: складываем из простых форм."""
+    has_skull = skull_mesh()
     for k, (label, actor) in enumerate(sorted(found.items())):
+        if has_skull and label == "Clue_Skull":
+            o, e = actor.get_actor_bounds(False)
+            hide(actor)
+            skull(b, o.x, o.y, o.z - e.z, 25)
+        elif has_skull and label.startswith("Bone_") and int(label.rsplit("_", 1)[1]) % 5 == 2:
+            o, e = actor.get_actor_bounds(False)      # черепа в логове, часть завалилась набок
+            skull(b, o.x + 26, o.y + 18, o.z - e.z, rnd(k, 142) * 360, (rnd(k, 143) - 0.5) * 70)
         if label.startswith(("Bone_", "Clue_Bone_")):
             o, e = actor.get_actor_bounds(False)
             hide(actor, collision=False)
             length, angle = max(e.x, e.y) * 2, rnd(k, 140) * math.pi
             dx, dy = math.cos(angle) * length / 2, math.sin(angle) * length / 2
             z = o.z - e.z + 4
+            if all(has(p) for p in BONES):
+                lay(b, "Bones", BONES[k % 2], o.x, o.y, o.z - e.z, max(30.0, length * 0.8), math.degrees(angle))
+                continue
             b.mesh("Bones", CYL, (o.x, o.y, z), (6, 6, length), "Bone",
                    unreal.Rotator(pitch=90, yaw=math.degrees(angle), roll=0), solid=False, shadow=False)
             for end in (-1, 1):
                 b.mesh("Bones", BALL, (o.x + dx * end, o.y + dy * end, z), (11, 11, 9), "Bone", solid=False,
                        shadow=False)
-        elif label.startswith(("Lair_Sack_", "Vil_Sack_")) or label == "Ilko_Bag":
+        elif label.startswith(("Lair_Sack_", "Vil_Sack_", "Vil_ArmSack_")):
             o, e = actor.get_actor_bounds(False)
-            hide(actor, collision=label != "Ilko_Bag")
+            hide(actor)
             low = o.z - e.z
             w, d, h = e.x * 2, e.y * 2, e.z * 2
+            if HAS_SACKS:
+                path = SACK_UPRIGHT if label.startswith("Lair_") else SACK_LYING
+                standing(b, "Bags", path, o.x, o.y, low, max(w, d) * 1.05, rnd(k, 141) * 360)
+                continue
             b.mesh("Bags", BALL, (o.x, o.y, low + h * 0.34), (w, d, h * 0.75), "Canvas",
                    unreal.Rotator(pitch=0, yaw=rnd(k, 141) * 90, roll=0), solid=False)
             b.mesh("Bags", CYL, (o.x, o.y, low + h * 0.72), (w * 0.2, d * 0.2, h * 0.22), "Canvas", solid=False)
@@ -1280,23 +1481,25 @@ def fit(b, actor, path, folder="Props", grow=1.0, turn=0.0):
 
 
 def blood(b, found):
-    """Вместо красных квадратов неровные пятна из того же материала."""
+    """Вместо красных квадратов проекционные пятна и брызги."""
     for k, (label, actor) in enumerate(sorted(found.items())):
         if not label.startswith(("Blood_", "Massacre_Pool", "Massacre_Drop", "Massacre_Drag")):
             continue
-        comp = actor.static_mesh_component
-        material = comp.get_material(0)
-        if eal.does_asset_exist("/Game/Greybox/M_Blood"):
-            material = unreal.load_asset("/Game/Greybox/M_Blood")
         o, e = actor.get_actor_bounds(False)
         hide(actor, collision=False)
-        for n in range(5):
-            share = 0.8 if n == 0 else 0.2 + rnd(k, 150 + n) * 0.3
-            dx = 0 if n == 0 else (rnd(k, 160 + n) * 2 - 1) * e.x * 0.9
-            dy = 0 if n == 0 else (rnd(k, 170 + n) * 2 - 1) * e.y * 0.9
-            spot = b.mesh("Blood", CYL, (o.x + dx, o.y + dy, o.z + n * 0.12), (e.x * 2 * share, e.y * 2 * share, 1.2),
-                          "Dark", solid=False, shadow=False)
-            spot.static_mesh_component.set_material(0, material)
+        if not eal.does_asset_exist("/Game/Greybox/M_DecalBlood"):
+            continue
+        b.n += 1
+        spot = actors.spawn_actor_from_class(unreal.DecalActor, o, unreal.Rotator(pitch=-90, yaw=rnd(k, 150) * 360,
+                                                                                  roll=0))
+        spot.set_actor_scale3d(unreal.Vector(1, 1, 1))
+        spot.decal.set_decal_material(unreal.load_asset("/Game/Greybox/M_DecalBlood"))
+        reach = max(e.x, e.y) * 1.5 + 6
+        spot.decal.set_editor_property("decal_size", unreal.Vector(30, reach, reach * (0.65 + rnd(k, 151) * 0.3)))
+        spot.decal.set_editor_property("fade_screen_size", 0.001)
+        spot.set_actor_label("D_Blood_%04d" % b.n)
+        spot.set_folder_path(FOLDER + "Blood")
+        spot.set_editor_property("tags", [unreal.Name(TAG)])
 
 
 def rocks_and_props(b, found):
@@ -1305,7 +1508,9 @@ def rocks_and_props(b, found):
         for k, (label, actor) in enumerate(sorted(found.items())):
             if label.startswith("Spoil_"):
                 fit(b, actor, om("For_Tro_Rock_S_03"), "Rocks", 1.2, k * 47 % 4 * 90)
-        fit(b, found["Minecart_Outside"], om("Ind_Min_Cart_Metal_Old_01"), "Mine")
+        cart = fit(b, found["Minecart_Outside"], om("Ind_Min_Cart_Metal_Old_01"), "Mine")
+        middle, _ = cart.get_actor_bounds(False)
+        settle_at(cart, middle.x, middle.y, -6.0)         # колёса на земле, а не над травой
     if HAS_PROPS:
         fit(b, found["Chest_Box"], mv("Container/Chest/Chest_A"), grow=1.15).set_actor_scale3d(
             unreal.Vector(1.3, 1.1, 1.15))
@@ -1317,6 +1522,8 @@ def rocks_and_props(b, found):
                        shadow=False)
         # столб под фонарём у шлагбаума
         at = found["Lantern_Barrier_Glass"].get_actor_location()
+        b.box("Props", (at.x - 6, at.x + 6), (at.y - 6, at.y + 6), (0, at.z - 22), "Wood", solid=False)
+        at = found["Lantern_Fork_Glass"].get_actor_location()      # на развилке фонарь тоже на столбе
         b.box("Props", (at.x - 6, at.x + 6), (at.y - 6, at.y + 6), (0, at.z - 22), "Wood", solid=False)
         # предметы квеста: меняется только вид, зона взаимодействия остаётся
         quest_look(found, "Quest_Ledger", "Look", mv("Clutter/Book/Book_A_Brown"), 1.6)
@@ -1447,6 +1654,9 @@ def bells(b, found):
         b.mesh("Bells", CYL, ((x + tx) / 2, (y + ty) / 2, z + 34), (4, 4, 52), "Bark",
                unreal.Rotator(pitch=90, yaw=math.degrees(angle), roll=0), solid=False, shadow=False)
         b.mesh("Bells", CYL, (x, y, z + 22), (1.6, 1.6, 24), "Canvas", solid=False, shadow=False)
+        if has(BELL):
+            upright(b, "Bells", BELL, x, y, z - 20, 32, math.degrees(angle))
+            continue
         for shape, up, size in ((CONE, 0, (17, 17, 18)), (CYL, -9, (19, 19, 2.5)), (BALL, -12, (5, 5, 5)),
                                 (BALL, 7, (7, 7, 6))):
             part = b.mesh("Bells", shape, (x, y, z + up), size, "Iron", solid=False)
@@ -1720,7 +1930,7 @@ def use_pack(b):
             b.prop("Well", "SM_Old_Stone_Well_ufhoagrfa_lod0_Var1", (at.x, at.y, 0), 0, (0.6, 0.6, 1.05))
 
     # мелочи у домов и на околице
-    for name, x, y, yaw in (("SM_Round_Hay_Bale_rlCay_lod3", -6850, -600, 20), ("SM_Round_Hay_Bale_rlCay_lod3", -7050, -520, 70),
+    for name, x, y, yaw in (("SM_Round_Hay_Bale_rlCay_lod3", -6650, 420, 20), ("SM_Round_Hay_Bale_rlCay_lod3", -6880, 500, 70),
                             ("SM_Wooden_Barrel_uc2ichvqx_lod3", 2450, -620, 0), ("SM_Campfire_uenpfeifa_lod3_Var1", 6500, -2900, 0)):
         b.prop("Village", name, (x, y, 0), yaw)
     for x in range(-7000, -5500, 300):   # замшелая ограда вокруг могил
@@ -1799,6 +2009,7 @@ def main():
         dress_mine(b)
     found = {a.get_actor_label(): a for a in actors.get_all_level_actors() if not a.actor_has_tag(TAG)}
     bones_and_bags(b, found)
+    real_props(b, found)
     blood(b, found)
     if HAS_PACK:
         rocks_and_props(b, found)
@@ -1823,6 +2034,13 @@ def main():
         with open(path, encoding="utf-8") as f:
             exec(compile(f.read(), path, "exec"), globals())
         terrain(b, found)
+    tents(b)
+    if HAS_PACK and HAS_MINE and eal.does_asset_exist(CLIFF_TEXTURE):
+        path = os.path.join(os.path.dirname(unreal.Paths.convert_relative_path_to_full(
+            unreal.Paths.get_project_file_path())), "Scripts", "build_details.py")
+        with open(path, encoding="utf-8") as f:
+            exec(compile(f.read(), path, "exec"), globals())
+        details(b, found)
     lighting()
     unreal.log("Одето: перекрашено %d, добавлено %d, %s" % (painted, b.n, planted))
     return painted, b.n, planted

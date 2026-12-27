@@ -356,7 +356,66 @@ def fall_of(y):
     return sum(STEP_DROP * smooth(s - 150, s + 650, y) for s in STEPS)
 
 
+GRASS_CLUMPS = ["/Game/ElderboomVillage/Meshes/SM_Grass_Clumps_rbojr_Var%d_lod1" % n for n in (1, 2, 3)]
+FLAT_THINGS = ("Trail_", "Quest_", "Clue_", "Blood_", "Massacre_", "Garden_", "D_Garden", "D_Graves", "D_Fields",
+               "Board_", "D_Yard")
+QUIET = {}          # клетка 300x300 -> точки, вокруг которых земля ровная
+BUSY = {}           # клетка 300x300 -> прямоугольники, где не растёт трава
+
+
+def survey():
+    """Запоминает, где на земле что-то лежит или стоит."""
+    QUIET.clear()
+    BUSY.clear()
+    for actor in actors.get_all_level_actors():
+        label = actor.get_actor_label()
+        if label.startswith(("D_Forest", "D_Trees", "D_Terrain", "D_Mountain", "D_Cliffs", "D_Edge", "D_Land")):
+            continue
+        o, e = actor.get_actor_bounds(False)
+        road = label.startswith(("Road_", "Path_", "D_Road_", "D_Trails_"))
+        if label.startswith(FLAT_THINGS):
+            QUIET.setdefault((int(o.x // 300), int(o.y // 300)), []).append((o.x, o.y))
+        if road:        # дороги идут наискось: меряем по их собственной оси
+            scale, at = actor.get_actor_scale3d(), actor.get_actor_location()
+            yaw = math.radians(actor.get_actor_rotation().yaw)
+            rect = (at.x, at.y, math.cos(yaw), math.sin(yaw), scale.x * 50 + 30, scale.y * 50 + 35)
+        elif 0 < e.x < 900 and 0 < e.y < 900 and o.z - e.z < 90:
+            rect = (o.x, o.y, 1.0, 0.0, e.x + 25, e.y + 25)
+        else:
+            continue
+        reach = math.hypot(rect[4], rect[5])
+        for i in range(int((rect[0] - reach) // 300), int((rect[0] + reach) // 300) + 1):
+            for j in range(int((rect[1] - reach) // 300), int((rect[1] + reach) // 300) + 1):
+                BUSY.setdefault((i, j), []).append(rect)
+
+
+def clear_spot(x, y):
+    for cx, cy, fx, fy, hx, hy in BUSY.get((int(x // 300), int(y // 300)), ()):
+        dx, dy = x - cx, y - cy
+        if abs(dx * fx + dy * fy) < hx and abs(dy * fx - dx * fy) < hy:
+            return False
+    return True
+
+
+def swell(x, y):
+    """Пологие кочки на ровной земле вне мостовой и горы."""
+    if abs(x) < 2300 or y < -3300:
+        return 0.0
+    k = smooth(2300, 2800, abs(x)) * smooth(-3300, -2900, y)
+    i, j = int(x // 300), int(y // 300)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            for px, py in QUIET.get((i + di, j + dj), ()):
+                k = min(k, smooth(90, 280, math.hypot(x - px, y - py)))
+    return k * (max(0.0, noise3(x / 430.0, y / 430.0, 9.0) - 0.36) * 38
+                + max(0.0, noise3(x / 150.0, y / 150.0, 11.0) - 0.5) * 13)
+
+
 def ground(x, y):
+    return base_ground(x, y) + swell(x, y)
+
+
+def base_ground(x, y):
     """Высота земли ниже настила: дно, пляж, травяной склон, суша."""
     water = WATER_TOP - fall_of(y)
     cx, bank = course(y)
@@ -417,6 +476,8 @@ def river(b):
     ys = joined((-11500, -6900, 220), (-6900, -3450, 150), (-3450, 12500, 90), (12500, 14200, 200))
 
     def land(x, y):         # под горой и над логовом земли нет: там пол шахты
+        if y > 12500 and abs(x - course(12500)[0]) < 4400:          # дальше берега строит valley()
+            return False
         return outdoors(x, y) or not (-2000 < x < 2450 and -6900 < y < -3450)
 
     def shore_uv(x, y, z):
@@ -816,7 +877,8 @@ def cave(b):
                                  lambda x, y, z=z: z + max(0.0, noise3(x / 65.0, y / 65.0, 1.0) - 0.45) * 13,
                                  both, lambda x, y, z: (x / 300.0, y / 300.0))
         if faces:
-            place(b, "Terrain", make_mesh(name, verts, faces, uvs, soil))
+            floor = unreal.load_asset("/Game/Greybox/M_MineFloor") if name == "SM_MineFloor" else soil
+            place(b, "Terrain", make_mesh(name, verts, faces, uvs, floor))
 
 
 def rock_at(b, folder, pos, width, seed, material):
@@ -1220,10 +1282,10 @@ def roads(b):
                 x, y = at.x + fx * t - fy * w, at.y + fy * t + fx * w
                 edge = (noise3(x / 75.0, y / 75.0, 6.0) - 0.5) * min(width, 220) * 0.34 if abs(side) > 0.5 else 0.0
                 x, y = x - fy * edge * (1 if side > 0 else -1), y + fx * edge * (1 if side > 0 else -1)
-                z = 1.6 if abs(side) < 0.9 else -3.0
+                z = 2.6 if abs(side) < 0.9 else -3.0
                 if abs(side) < 0.5:
                     z += (noise3(x / 55.0, y / 55.0, 8.0) - 0.5) * 1.6
-                verts.append((x, y, z + (count % 5) * 0.06 - (fall_of(y) if x > course(y)[0] and y > 1500 else 0.0)))
+                verts.append((x, y, z + swell(x, y) + (count % 5) * 0.06 - (fall_of(y) if x > course(y)[0] and y > 1500 else 0.0)))
                 uvs.append((abs(side), t / 200.0))
         for i in range(steps):
             for k in range(row - 1):
@@ -1314,7 +1376,137 @@ def plug_gaps(b):
             fence(b, "Trail", p, q, low, high, 24.0)
 
 
+def around(extra):
+    """Обход прямоугольника карты, расширенного на extra: (x, y, наружу x, наружу y, путь)."""
+    x0, x1, y0, y1 = X0 - extra, X1 + extra, Y0 - extra, Y1 + extra
+    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    normals = ((0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0))
+    ring = []
+    run = 0.0
+    for side in range(4):
+        (ax, ay), (cx, cy) = corners[side], corners[(side + 1) % 4]
+        nx, ny = normals[side]
+        length = math.hypot(cx - ax, cy - ay)
+        for k in range(int(length // 160)):
+            t = k / (length // 160)
+            ring.append((ax + (cx - ax) * t, ay + (cy - ay) * t, nx, ny, run + length * t))
+        run += length
+        turn = math.atan2(ny, nx)
+        for k in range(8):                                  # угол скругляется веером
+            a = turn + math.pi / 2 * k / 8
+            ring.append((cx, cy, math.cos(a), math.sin(a), run))
+            run += 260.0
+    return ring
+
+
+def band(b, name, verts, uvs, count, width, material, skip=None):
+    """Замкнутая лента из count профилей по width точек, гранями вверх."""
+    faces = []
+    for k in range(count):
+        m = (k + 1) % count
+        if skip and skip(k, m):
+            continue
+        for i in range(width - 1):
+            a, c, d, e = k * width + i, m * width + i, m * width + i + 1, k * width + i + 1
+            for face in ((a, c, d), (a, d, e)):
+                p, q, r = verts[face[0]], verts[face[1]], verts[face[2]]
+                up = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+                faces.append(face if up > 0 else (face[0], face[2], face[1]))
+    place(b, "Terrain", make_mesh(name, verts, faces, uvs, material), shadow=False)
+
+
+def valley(b, edge, away, name, lead=0.0):
+    """Река и берега продолжаются за край карты и заворачивают за гряду: вода не обрывается в пустоту."""
+    water = WATER_TOP - fall_of(edge)
+    middle = course(edge)[0]
+    steps = [i * 500.0 for i in range(19)]
+    across = [middle - 4500 + i * 120 for i in range(76)]
+    profile = [ground(x, edge) for x in across]
+    verts, faces, uvs = [], [], []
+    for run in steps:
+        bend = 1900.0 * smooth(1000, 8000, run)
+        for x, z in zip(across, profile):
+            rise = (noise3(x / 700.0, run / 700.0, 5.0) - 0.5) * 260 * smooth(0, 1500, run)
+            height = z + rise * smooth(500, 900, abs(x - middle))
+            verts.append((x + bend, edge + away * run, height))
+            uvs.append(((height - water) / 1000.0, run / 1000.0))
+    n = len(across)
+    for j in range(len(steps) - 1):
+        for i in range(n - 1):
+            a, c = j * n + i, (j + 1) * n + i
+            for tri in ((a, c, c + 1), (a, c + 1, a + 1)):
+                faces.extend(oriented(verts, [tri], lambda m: (m[0], m[1], m[2] - 100)))
+    place(b, "Terrain", make_mesh(name, verts, faces, uvs, unreal.load_asset("/Game/Greybox/M_Terrain")),
+          shadow=False)
+    verts, faces, uvs = [], [], []
+    for run in ([-lead] if lead else []) + steps:      # lead: вода начинается раньше, чем кончаются берега
+        bend = 1900.0 * smooth(1000, 8000, run)
+        for k, side in enumerate((-1700.0, 1700.0)):
+            verts.append((middle + side + bend, edge + away * run, water - 2))
+            uvs.append((k, run / 1000.0))
+    for j in range(len(verts) // 2 - 1):
+        a = j * 2
+        for tri in ((a, a + 2, a + 3), (a, a + 3, a + 1)):
+            faces.extend(oriented(verts, [tri], lambda m: (m[0], m[1], m[2] - 100)))
+    place(b, "Terrain", make_mesh(name + "_Water", verts, faces, uvs, unreal.load_asset("/Game/Greybox/M_Stream"),
+                                  nanite=False), shadow=False)
+
+
+def ridge(b):
+    """Гряда вокруг карты (за невидимой стеной, без коллизии), за ней дальние горы - задник."""
+    material = unreal.load_asset("/Game/Greybox/M_Ridge")
+    ring = around(0.0)
+    rows = (-300, -100, 100, 320, 560, 820, 1100, 1400, 1700, 2050, 2450, 2900, 3400)
+    n = len(rows)
+    verts, uvs, gaps = [], [], []
+    for x, y, nx, ny, s in ring:
+        open_side = 1.0                                     # река уходит за край - там гряда расступается
+        if ny < -0.9:
+            open_side = smooth(1900, 4200, abs(x - course(Y0)[0]))
+        elif ny > 0.9:
+            open_side = smooth(bank_at(Y1) - 400, bank_at(Y1) + 2200, abs(x - course(Y1)[0]))
+        tall = 420 + 1900 * noise3(s / 2600.0, 0.5, 4.0) ** 1.5 + 420 * noise3(s / 700.0, 1.5, 4.0)
+        foot = -90.0 - (fall_of(y) if y > 1500 and x > course(y)[0] else 0.0)
+        for d in rows:
+            away = d + (noise3(s / 800.0, d / 500.0, 9.0) - 0.5) * 420 * smooth(-100, 500, d)
+            px, py = x + nx * away, y + ny * away
+            rise = smooth(-300, 1700, d) * (1.0 - 0.45 * smooth(2000, 3400, d))
+            bumps = ((noise3(px / 560.0, py / 560.0, 1.0) - 0.5) * 560
+                     + (noise3(px / 190.0, py / 190.0, 2.0) - 0.5) * 170) * smooth(-100, 600, d)
+            z = foot + (tall * rise + bumps) * open_side - 800 * (1.0 - open_side)
+            verts.append((px, py, z))
+            uvs.append((s / 1000.0, d / 1000.0))
+        gaps.append(open_side)
+    band(b, "SM_Ridge", verts, uvs, len(ring), n, material, lambda k, m: gaps[k] <= 0.0 and gaps[m] <= 0.0)
+    for k in range(0, len(ring), 2):                        # ели по склону ломают силуэт
+        if gaps[k] < 0.9:
+            continue
+        for j in range(3):
+            i = 3 + int(rnd(k, 200 + j) * (n - 4))
+            px, py, z = verts[k * n + i]
+            if rnd(k, 210 + j) < 0.75:
+                b.fir(px, py, z - 60, k * 7 + j, far=True)
+
+    valley(b, 12500.0, 1, "SM_ValleyDown")               # там, где кончается вода river()
+    valley(b, -11500.0, -1, "SM_ValleyUp", 1500.0)
+
+    low = WATER_TOP - fall_of(Y1) - 420                     # дно ниже русла, чтобы под грядой не было неба
+    ring = around(0.0)
+    offsets = (0, 3500, 7000, 8200, 9500, 11000, 13000)
+    verts, uvs = [], []
+    for x, y, nx, ny, s in ring:
+        tall = 2100 + 3600 * noise3(s / 3800.0, 2.5, 6.0) ** 1.4 + 900 * noise3(s / 1100.0, 3.5, 6.0)
+        for i, d in enumerate(offsets):
+            px, py = x + nx * d, y + ny * d
+            rise = (0.0, 0.0, 0.0, 0.3, 0.72, 1.0, 0.55)[i]
+            bumps = (noise3(px / 1400.0, py / 1400.0, 7.0) - 0.5) * 1100 * (rise > 0)
+            verts.append((px, py, low + tall * rise + bumps))
+            uvs.append((s / 1000.0, d / 1000.0))
+    band(b, "SM_Backdrop", verts, uvs, len(ring), len(offsets), material)
+
+
 def terrain(b, found):
+    survey()
     mountain(b)
     river(b)
     settle(b)
@@ -1329,3 +1521,4 @@ def terrain(b, found):
     collapse(b)
     leftovers(b)
     plug_gaps(b)
+    ridge(b)
