@@ -54,8 +54,8 @@ def claws(b, found):
             hide(actor, collision=False)
     # обе группы - там же, где были бруски: рана на крепи в выработке и на стене у тайного хода
     # по брусу, куда ведёт задание «Следы на брусе», и рядом на камне
-    decal(b, "Claws", DECAL_CLAW, (-1535, -4815, 160), 170, 135, unreal.Rotator(pitch=0, yaw=90, roll=90), 60.0)
-    on_wall(b, "Claws", -1450, -5150, 165, 160, 140, 0, -1)
+    decal(b, "Claws", DECAL_CLAW, (-1538, -4815, 160), 170, 100, unreal.Rotator(pitch=0, yaw=90, roll=90), 60.0)
+    on_wall(b, "Claws", -1405, -5150, 165, 160, 140, 0, -1)
     on_wall(b, "Claws", 2462, -6160, 280, 110, 260, 1, 0)
     on_wall(b, "Claws", 2462, -5935, 260, 70, 200, 1, 0)
 
@@ -147,14 +147,12 @@ def lair(b, found):
             settle_at(rock, middle.x, middle.y, floor - 5)
             rock.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_CaveRock"))
     pool = b.mesh("Spring", CYL, (at.x, at.y - 4, floor + 5), (122, 104, 3), "Water", solid=False, shadow=False)
-    if has("/Game/Greybox/M_Stream"):
-        pool.static_mesh_component.set_material(0, unreal.load_asset("/Game/Greybox/M_Stream"))
     top, foot = floor + 105, floor + 7
     mouth = wall + 12
-    if has("/Game/Greybox/M_Falling"):      # струя из щели в стене
+    if has("/Game/Greybox/MI_D_Water"):      # струя из щели в стене; речная пена сюда не годится
         points = [(at.x, mouth + 34 * t, top - (top - foot) * t * t) for t in [i / 8.0 for i in range(9)]]
         verts, faces, uvs = tube(points, 3.2)
-        water = make_mesh("SM_SpringJet", verts, faces, uvs, unreal.load_asset("/Game/Greybox/M_Falling"),
+        water = make_mesh("SM_SpringJet", verts, faces, uvs, unreal.load_asset("/Game/Greybox/MI_D_Water"),
                           nanite=False)
         place(b, "Spring", water, shadow=False)
     if stone:
