@@ -25,32 +25,54 @@ struct F {
 } f;
 """
 
-RIVER_COLOR = NOISE + """
+FLOW = """
 float2 p = WP.xy;
 float w = f.wave(p, T) / 1.75;
-float3 col = lerp(float3(0.004, 0.02, 0.018), float3(0.022, 0.065, 0.05), w);
-float streak = f.n(float2(p.x / 45, (p.y - T * 120) / 420)) * f.n(float2(p.x / 19 + 7, (p.y - T * 150) / 120));
-return lerp(col, float3(0.035, 0.085, 0.07), smoothstep(0.62, 0.95, streak));
+float2 q = p + float2(f.n((p + float2(0, -T * 40)) / 260) - 0.5, f.n((p + float2(9, -T * 55)) / 190) - 0.5) * 150;
+float3 col = lerp(float3(0.022, 0.018, 0.005), float3(0.07, 0.054, 0.015), smoothstep(0.2, 0.8, w));
+float band = f.n(float2(q.x / 85, (q.y - T * 95) / 640)) * 0.6 + f.n(float2(q.x / 31 + 5, (q.y - T * 130) / 260)) * 0.4;
+col = lerp(col, float3(0.12, 0.092, 0.024), smoothstep(0.45, 0.75, band) * 0.85);
+float thread = 1 - abs(f.n(float2(q.x / 46 + 11, (q.y - T * 120) / 300)) * 2 - 1);
+float broken = smoothstep(0.45, 0.75, f.n(float2(q.x / 17, (q.y - T * 130) / 55)));
+float patch = smoothstep(0.45, 0.7, f.n((p + float2(0, -T * 30)) / 420));
+col = lerp(col, float3(0.27, 0.22, 0.095), smoothstep(0.82, 0.98, thread) * broken * (0.5 + 0.5 * patch));
+float fleck = smoothstep(0.76, 0.86, f.n((q + float2(0, -T * 100)) / 13)) * patch;
+col = lerp(col, float3(0.17, 0.15, 0.05), fleck * 0.3);
 """
 
-RIVER_NORMAL = NOISE + """
+RIPPLE = """
 float2 p = WP.xy;
-float e = 6;
-float h0 = f.wave(p, T);
-float dx = f.wave(p + float2(e, 0), T) - h0;
-float dy = f.wave(p + float2(0, e), T) - h0;
-return normalize(float3(-dx * 3.2, -dy * 3.2, 1));
+float2 g = 0;
+float amp[3] = { 0.3, 0.16, 0.08 };
+float size[3] = { 130, 61, 27 };
+float ang[3] = { 0.35, -0.6, 1.1 };
+for (int i = 0; i < 3; i++) {
+    float c = cos(ang[i]), s = sin(ang[i]);
+    float2x2 R = float2x2(c, -s, s, c);
+    float2 q = mul(R, p + float2(0, -T * (70 + 25 * i))) / float2(size[i], size[i] * 1.6);
+    float h0 = f.n(q);
+    float2 d = float2(f.n(q + float2(0.08, 0)), f.n(q + float2(0, 0.08))) - h0;
+    g += mul(d, R) * (amp[i] / 0.08);
+}
+"""
+
+RIVER_COLOR = NOISE + FLOW + """
+return col;
+"""
+
+RIVER_NORMAL = NOISE + RIPPLE + """
+return normalize(float3(-g * 0.55, 1));
 """
 
 FALL_COLOR = NOISE + """
-float s = f.n(float2(WP.x / 22, (WP.z + T * 420) / 160)) * 0.65 + f.n(float2(WP.x / 8, (WP.z + T * 560) / 60)) * 0.35;
-return lerp(float3(0.02, 0.09, 0.09), float3(0.42, 0.52, 0.52), smoothstep(0.45, 0.85, s));
+float s = f.n(float2(WP.x / 26, (WP.z + T * 420) / 520)) * 0.6 + f.n(float2(WP.x / 9, (WP.z + T * 560) / 230)) * 0.4;
+return lerp(float3(0.028, 0.022, 0.006), float3(0.13, 0.108, 0.048), smoothstep(0.3, 0.85, s));
 """
 
 RAPIDS_COLOR = NOISE + """
 float2 p = WP.xy;
 float s = f.n(float2(p.x / 55, (p.y - T * 260) / 190)) * 0.6 + f.n(float2(p.x / 21 + 3, (p.y - T * 380) / 70)) * 0.4;
-return lerp(float3(0.012, 0.055, 0.048), float3(0.38, 0.47, 0.45), smoothstep(0.48, 0.82, s));
+return lerp(float3(0.035, 0.028, 0.008), float3(0.24, 0.2, 0.09), smoothstep(0.48, 0.82, s));
 """
 
 HASH = """
@@ -83,9 +105,9 @@ float3 c = Tex.Sample(TexSampler, WP.yz / 520).rgb * w.x + Tex.Sample(TexSampler
          + Tex.Sample(TexSampler, WP.xy / 520).rgb * w.z;
 float grey = dot(c, float3(0.3, 0.59, 0.11));
 c = lerp(grey.xxx, c, 0.3) * float3(0.8, 0.76, 0.7);
-c *= 0.7 + 0.55 * g.n(WP / 330) + 0.15 * (g.n(WP / float3(900, 900, 90)) - 0.5);
-float moss = smoothstep(0.55, 0.9, N.z) * smoothstep(0.38, 0.62, g.n(WP / 190) * 0.7 + g.n(WP / 45) * 0.3);
-return lerp(c, float3(0.03, 0.05, 0.012) * (0.7 + 0.8 * g.n(WP / 23)), moss);
+c *= 0.85 + 0.3 * g.n(WP / 330) + 0.12 * (g.n(WP / float3(900, 900, 90)) - 0.5);
+float moss = 0.6 * smoothstep(0.7, 0.95, N.z) * smoothstep(0.42, 0.68, g.n(WP / 190) * 0.7 + g.n(WP / 45) * 0.3);
+return lerp(c, float3(0.07, 0.085, 0.035) * (0.7 + 0.8 * g.n(WP / 23)), moss);
 """
 
 CLIFF_NORMAL = TRIPLANAR + """
@@ -93,7 +115,7 @@ float2 a = Tex.Sample(TexSampler, WP.yz / 520).rg * 2 - 1;
 float2 b = Tex.Sample(TexSampler, WP.xz / 520).rg * 2 - 1;
 float2 c = Tex.Sample(TexSampler, WP.xy / 520).rg * 2 - 1;
 float3 d = float3(0, a.x, -a.y) * w.x + float3(b.x, 0, -b.y) * w.y + float3(c.x, c.y, 0) * w.z;
-return normalize(N + d * 1.1);
+return normalize(N + d * 0.65);
 """
 
 # трава: пятна цвета плюс зерно настоящей текстуры, чтобы земля не была гладкой
@@ -165,31 +187,23 @@ float3 c = Tex.Sample(TexSampler, WP.xy / 300).rgb;
 return c * (0.7 + 0.5 * g.n(WP / 180));
 """
 
-STREAM_COLOR = NOISE + """
-float2 p = WP.xy;
-float w = f.wave(p, T) / 1.75;
-float3 col = lerp(float3(0.004, 0.02, 0.018), float3(0.022, 0.065, 0.05), w);
+STREAM_COLOR = NOISE + FLOW + """
 float slope = smoothstep(0.004, 0.05, 1 - N.z);
 float s = f.n(float2(p.x / 48, (p.y - T * 240) / 170)) * 0.6 + f.n(float2(p.x / 19 + 3, (p.y - T * 340) / 60)) * 0.4;
 float foam = slope * smoothstep(0.42, 0.78, s) + 0.18 * slope;
-float2 q = (p - float2(0, -3080)) / float2(520, 330);
-foam += saturate(1 - length(q)) * smoothstep(0.3, 0.7, f.n(p / 26 + float2(0, -T * 4)) * 0.6 + f.n(p / 70 + float2(T, -T)) * 0.4) * 1.6;
-return lerp(col, float3(0.4, 0.48, 0.47), saturate(foam));
+float2 r = (p - float2(0, -3080)) / float2(520, 330);
+foam += saturate(1 - length(r)) * smoothstep(0.3, 0.7, f.n(p / 26 + float2(0, -T * 4)) * 0.6 + f.n(p / 70 + float2(T, -T)) * 0.4) * 1.6;
+return lerp(col, float3(0.26, 0.22, 0.1), saturate(foam));
 """
 
-STREAM_NORMAL = NOISE + """
-float2 p = WP.xy;
-float e = 6;
-float h0 = f.wave(p, T);
-float dx = f.wave(p + float2(e, 0), T) - h0;
-float dy = f.wave(p + float2(0, e), T) - h0;
-return normalize(N + float3(-dx * 3.2, -dy * 3.2, 0));
+STREAM_NORMAL = NOISE + RIPPLE + """
+return normalize(N + float3(-g * 0.55, 0));
 """
 
 FALLING_ALPHA = NOISE + """
 float edge = smoothstep(0.0, 0.2, UV.x) * smoothstep(0.0, 0.2, 1 - UV.x);
-float s = f.n(float2(UV.x * 26, UV.y * 5 - T * 2.1)) * 0.6 + f.n(float2(UV.x * 61 + 4, UV.y * 13 - T * 3.4)) * 0.4;
-return edge * saturate(smoothstep(0.22, 0.75, s) * 0.95 + 0.12);
+float s = f.n(float2(UV.x * 26, UV.y * 1.8 - T * 0.76)) * 0.6 + f.n(float2(UV.x * 61 + 4, UV.y * 4.5 - T * 1.2)) * 0.4;
+return edge * saturate(smoothstep(0.15, 0.75, s) * 0.7 + 0.3);
 """
 
 SPRAY_MOVE = """
@@ -301,11 +315,12 @@ float fade = smoothstep(1.0, 0.7, abs(p.x)) * smoothstep(1.0, 0.7, abs(p.y));
 """
 CLAW_SHAPE = NOISE + """
 float mask = 0, rim = 0, side = 0;
-for (int i = 0; i < 4; i++) {
-    float top = 0.04 + 0.12 * f.h(float2(i, 3)), len = 0.72 + 0.2 * f.h(float2(i, 9));
+for (int i = 0; i < 5; i++) {
+    float top = i == 0 ? 0.26 : 0.03 + 0.09 * f.h(float2(i, 3)) + (i == 4 ? 0.07 : 0.0);
+    float len = i == 0 ? 0.64 : (i == 4 ? 0.74 : 0.82 + 0.08 * f.h(float2(i, 9)));
     float t = saturate((UV.y - top) / len);
-    float c = 0.17 + 0.22 * i + (UV.y - 0.5) * 0.2 + sin(UV.y * 6 + i) * 0.014 + (f.n(float2(UV.y * 38, i)) - 0.5) * 0.022;
-    float wide = (0.05 + 0.022 * f.h(float2(i, 5))) * pow(max(sin(t * 3.14159), 0), 0.6);
+    float c = 0.2 + 0.15 * i + (UV.y - 0.5) * 0.14 + sin(UV.y * 6 + i) * 0.014 + (f.n(float2(UV.y * 38, i)) - 0.5) * 0.022;
+    float wide = (0.052 + 0.01 * f.h(float2(i, 5))) * pow(max(sin(t * 3.14159), 0), 0.6);
     float d = abs(UV.x - c);
     float m = wide > 0.002 ? smoothstep(wide, wide * 0.7, d) : 0;
     mask = max(mask, m);
@@ -343,7 +358,7 @@ def decal_materials():
           "return normalize(float3((f.n(WP.xy / 24 + T * 0.35) - 0.5) * 0.09 * pool, "
           "(f.n(WP.xy / 24 - T * 0.3 + 5) - 0.5) * 0.09 * pool, 1));")
     decal("M_DecalClaw", CLAW_SHAPE,
-          "float chip = 0.65 + 0.7 * f.n(WP.xz / 3 + WP.y / 3);\nfloat3 core = lerp(float3(0.006, 0.002, 0.001), float3(0.085, 0.004, 0.002), smoothstep(0.35, 0.8, UV.y) * f.n(UV * 14));\nfloat torn = smoothstep(0.36, 0.68, f.fbm(UV * float2(31, 17)));          // сколы кусками, а не каймой\nfloat edge = smoothstep(0.1, 0.8, rim) * (side > 0 ? 0.35 + 0.65 * torn : 0.45 * torn);\nreturn lerp(core, float3(0.46, 0.33, 0.21) * chip, edge);",
+          "float chip = 0.65 + 0.7 * f.n(WP.xz / 3 + WP.y / 3);\nfloat3 core = lerp(float3(0.006, 0.002, 0.001), float3(0.13, 0.006, 0.003), smoothstep(0.35, 0.8, UV.y) * f.n(UV * 14));\nfloat torn = smoothstep(0.36, 0.68, f.fbm(UV * float2(31, 17)));          // сколы кусками, а не каймой\nfloat edge = smoothstep(0.1, 0.8, rim) * (side > 0 ? 0.55 + 0.45 * torn : 0.3 + 0.4 * torn);\nreturn lerp(core, float3(0.6, 0.43, 0.28) * chip, edge);",
           "return mask * 0.96;",
           "return 0.85;",
           "return normalize(float3(-side * mask * 0.8, 0, 1));")
@@ -463,7 +478,8 @@ def terrain_materials():
     world(m)
     lib.connect_material_property(node(m, STREAM_COLOR, 0, ("WP", "T", "N")), "", P.MP_BASE_COLOR)
     lib.connect_material_property(node(m, STREAM_NORMAL, 400, ("WP", "T", "N")), "", P.MP_NORMAL)
-    constant(m, 0.12, P.MP_ROUGHNESS, 800)
+    constant(m, 0.34, P.MP_ROUGHNESS, 800)
+    constant(m, 0.12, P.MP_SPECULAR, 900)
     done(m)
 
     m = fresh("M_Smoke")
@@ -486,7 +502,7 @@ def terrain_materials():
     m.set_editor_property("two_sided", True)
     lib.connect_material_property(node(m, FALL_COLOR, 0, ("WP", "T")), "", P.MP_BASE_COLOR)
     lib.connect_material_property(node(m, FALLING_ALPHA, 400, ("UV", "T"), float1), "", P.MP_OPACITY)
-    constant(m, (0.03, 0.05, 0.055), P.MP_EMISSIVE_COLOR, 700)
+    constant(m, (0.01, 0.008, 0.002), P.MP_EMISSIVE_COLOR, 700)
     constant(m, 0.25, P.MP_ROUGHNESS, 800)
     done(m)
 
@@ -494,7 +510,7 @@ def terrain_materials():
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
     m.set_editor_property("two_sided", True)
-    constant(m, (0.2, 0.24, 0.26), P.MP_EMISSIVE_COLOR, 0)
+    constant(m, (0.085, 0.07, 0.038), P.MP_EMISSIVE_COLOR, 0)
     lib.connect_material_property(node(m, SPRAY_MOVE, 200, ("WP", "UV", "T")), "", P.MP_WORLD_POSITION_OFFSET)
     fade = node(m, SPRAY_FADE, 600, ("WP", "UV", "T"), float1)
     through = lib.create_material_expression(m, unreal.MaterialExpressionVertexInterpolator, -100, 600)
@@ -562,14 +578,15 @@ def build():
     river.set_editor_property("tangent_space_normal", False)
     lib.connect_material_property(custom(river, RIVER_COLOR, 0), "", unreal.MaterialProperty.MP_BASE_COLOR)
     lib.connect_material_property(custom(river, RIVER_NORMAL, 300), "", unreal.MaterialProperty.MP_NORMAL)
-    constant(river, 0.09, unreal.MaterialProperty.MP_ROUGHNESS, 600)
+    constant(river, 0.34, unreal.MaterialProperty.MP_ROUGHNESS, 600)
+    constant(river, 0.12, unreal.MaterialProperty.MP_SPECULAR, 700)
     done(river)
 
     fall = fresh("M_Fall")
     color = custom(fall, FALL_COLOR, 0)
     lib.connect_material_property(color, "", unreal.MaterialProperty.MP_BASE_COLOR)
     dim = lib.create_material_expression(fall, unreal.MaterialExpressionMultiply, -100, 250)
-    dim.set_editor_property("const_b", 0.12)
+    dim.set_editor_property("const_b", 0.03)
     lib.connect_material_expressions(color, "", dim, "A")
     lib.connect_material_property(dim, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     constant(fall, 0.2, unreal.MaterialProperty.MP_ROUGHNESS, 400)

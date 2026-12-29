@@ -566,6 +566,26 @@ def hero_rune(rig, name='A_Hero_Rune', seconds=1.6):
     done.append('%s %.1f' % (name, seconds))
 
 
+# ---- охотник выливает склянку на землю ---------------------------------------
+def hero_pour(rig, name='A_Hero_Pour', seconds=3.2):
+    """Левая рука: вытянуть склянку перед собой, перевернуть, подержать, убрать."""
+    idle = unreal.load_asset(QI)
+
+    def pose(r, t):
+        s = t * seconds
+        pose_at(r, idle, 0.0)
+        w = smooth(0.0, 0.7, s) * (1 - smooth(2.6, 3.2, s))
+        tip = smooth(0.8, 1.3, s) * (1 - smooth(2.3, 2.7, s))
+        sh = r.pos('upperarm_l')
+        r.reach('l', (sh[0] - 6, sh[1] + 40, sh[2] - 24), (0.8, -0.3, -0.6), w)
+        turn_palm(r, 'l', (-1, 0, -0.3), tip)          # кисть переворачивается внутрь
+        head(r, pitch=-14 * w)                         # смотрит, как уходит в землю
+        turn(r, 'spine_03', X, -6 * w)
+        hands(r, 1.0, 1.3)
+    write(name, rig, seconds, pose, 60)
+    done.append('%s %.1f' % (name, seconds))
+
+
 r = Rig(VK, VI)
 make(r, 'A_Varga_Idle', 18.0, VI, varga_idle)
 make(r, 'A_Varga_Talk', 24.0, VI, varga_talk)
@@ -588,4 +608,5 @@ make(r, 'A_Vil_Dig_M', 4.4, None, dig)
 make(r, 'A_Stand_1', 18.0, KI, lambda r, c: stand(r, c, 0))
 make(r, 'A_Stand_2', 22.0, KI, lambda r, c: stand(r, c, 1))
 hero_rune(Rig(MQ, QI))
+hero_pour(Rig(MQ, QI))
 unreal.log('\n'.join(done))

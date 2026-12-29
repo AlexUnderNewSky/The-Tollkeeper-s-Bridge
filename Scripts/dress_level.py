@@ -1940,26 +1940,51 @@ def use_pack(b):
 
 
 def lighting():
-    """Низкое вечернее солнце и сырая дымка над рекой."""
+    """Тёмный закат: низкое рыжее солнце, длинные тени и гнилая дымка от реки."""
     for actor in actors.get_all_level_actors():
         if isinstance(actor, unreal.DirectionalLight):
-            actor.set_actor_rotation(unreal.Rotator(pitch=-34, yaw=-138, roll=0), False)
+            actor.set_actor_rotation(unreal.Rotator(pitch=-14, yaw=-138, roll=0), False)
             light = actor.light_component
-            light.set_intensity(8.0)
-            light.set_light_color(unreal.LinearColor(1.0, 0.8, 0.6, 1))
+            light.set_intensity(7.5)
+            light.set_light_color(unreal.LinearColor(1.0, 0.7, 0.5, 1))
         elif isinstance(actor, unreal.SkyLight):
             light = actor.light_component
             light.set_editor_property("real_time_capture", True)
-            light.set_intensity(3.5)
+            light.set_intensity(5.5)
+            light.set_light_color(unreal.LinearColor(0.68, 0.74, 0.95, 1))
             light.set_editor_property("lower_hemisphere_is_black", False)
-            light.set_editor_property("lower_hemisphere_color", unreal.LinearColor(0.12, 0.11, 0.09, 1))
+            light.set_editor_property("lower_hemisphere_color", unreal.LinearColor(0.07, 0.072, 0.06, 1))
+        elif isinstance(actor, unreal.SkyAtmosphere):
+            sky = actor.get_component_by_class(unreal.SkyAtmosphereComponent)      # тяжёлое закатное небо
+            sky.set_editor_property("rayleigh_scattering", unreal.LinearColor(0.175, 0.41, 1.0, 1))
+            sky.set_editor_property("rayleigh_scattering_scale", 0.035)
+            sky.set_editor_property("mie_scattering_scale", 0.02)
+            sky.set_editor_property("sky_luminance_factor", unreal.LinearColor(0.85, 0.85, 0.95, 1))
         elif isinstance(actor, unreal.ExponentialHeightFog):
             fog = actor.component
             actor.set_actor_location(unreal.Vector(0, 0, -200), False, False)
-            fog.set_editor_property("fog_density", 0.028)
-            fog.set_editor_property("fog_height_falloff", 0.12)
-            fog.set_editor_property("fog_inscattering_luminance", unreal.LinearColor(0.16, 0.2, 0.23, 1))
-            fog.set_editor_property("start_distance", 900.0)
+            fog.set_editor_property("fog_density", 0.04)
+            fog.set_editor_property("fog_height_falloff", 0.11)
+            fog.set_editor_property("fog_inscattering_luminance", unreal.LinearColor(0.14, 0.11, 0.12, 1))
+            fog.set_editor_property("start_distance", 500.0)
+        elif actor.get_actor_label() == "Cave_Grade":       # под землёй и так темно: не притемнять ещё раз
+            settings = actor.get_editor_property("settings")
+            settings.set_editor_property("override_auto_exposure_bias", True)
+            settings.set_editor_property("auto_exposure_bias", 1.0)
+            actor.set_editor_property("settings", settings)
+    mood = actors.spawn_actor_from_class(unreal.PostProcessVolume, unreal.Vector(0, 0, 0))
+    mood.set_actor_label("D_Mood")
+    mood.set_folder_path(FOLDER + "Mood")
+    mood.set_editor_property("tags", [unreal.Name(TAG)])
+    mood.set_editor_property("unbound", True)
+    mood.set_editor_property("priority", -1.0)               # объём каменоломни поверх этого
+    settings = mood.get_editor_property("settings")
+    for name, value in (("auto_exposure_bias", 1.1), ("color_saturation", unreal.Vector4(0.9, 0.9, 0.9, 1.0)),
+                        ("color_contrast", unreal.Vector4(1.07, 1.07, 1.07, 1.0)),
+                        ("color_gain", unreal.Vector4(0.98, 0.97, 0.98, 1.0)), ("vignette_intensity", 0.4)):
+        settings.set_editor_property("override_" + name, True)
+        settings.set_editor_property(name, value)
+    mood.set_editor_property("settings", settings)
 
 
 CLIFF_TEXTURE = ("/Game/Fab/Megascans/3D/Quarry_Cliff_uchwaffda/Medium/uchwaffda_tier_2/Textures/"

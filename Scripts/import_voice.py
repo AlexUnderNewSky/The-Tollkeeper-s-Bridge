@@ -7,7 +7,9 @@
 2. Tools -> Execute Python Script -> import_voice.py.
 
 Тип реплики берётся из имени: bark_* - мысли вслух, shout_* - крик,
-всё остальное - разговор. Обрабатываются всегда исходники, поэтому
+hero_* - ответ охотника в диалоге (hero_chest_* - мысли вслух),
+всё остальное - разговор. Одинаковые ответы перечислены в SAME: файл пишется
+один раз и копируется под остальными именами. Обрабатываются всегда исходники, поэтому
 повторный запуск не накладывает обработку дважды.
 """
 import array
@@ -19,9 +21,29 @@ import unreal
 
 # прибавка в dB сверх выровненного файла; менять здесь и запускать скрипт снова
 BOOST = {
-    "Thought": -10.0,  # про себя
-    "Dialogue": -19.0, # разговор
-    "Shout": -16.0,    # крик
+    "Thought": -2.0,   # про себя
+    "Dialogue": 1.0,   # разговор
+    "Shout": 3.0,      # крик
+    "Hero": 7.0,       # ответ охотника в диалоге
+}
+# имя реплики -> из какого файла брать её звук
+SAME = {
+    "hero_varga_again_2": "hero_varga_intro_1",
+    "hero_varga_again_4_then": "hero_varga_sell_1",
+    "hero_varga_treasurer_1": "hero_varga_sell_1",
+    "hero_varga_ask_who_1": "hero_varga_sell_1",
+    "hero_varga_silver_1": "hero_varga_sell_1",
+    "hero_varga_ask_who_2": "hero_varga_treasurer_2",
+    "hero_varga_silver_2": "hero_varga_treasurer_2",
+    "hero_varga_head_1": "hero_varga_unopened_1",
+    "hero_ilko_ask_1": "hero_ilko_plea_1",
+    "hero_ilko_ask_2": "hero_ilko_plea_2",
+    "hero_ilko_ask_chest_2": "hero_ilko_plea_2",
+    "hero_marta_back_3": "hero_marta_intro_1",
+    "hero_marta_back_4": "hero_marta_intro_2",
+    "hero_marta_waiting_1": "hero_marta_intro_1",
+    "hero_marta_waiting_2": "hero_marta_intro_2",
+    "hero_marta_waiting_3": "hero_marta_back_5",
 }
 SPEECH = -21.0         # общая громкость речи до прибавки
 CEILING = -1.0         # пики выше этого мягко прижимаются
@@ -33,8 +55,10 @@ INBOX = os.path.join(WORK, "in")
 
 
 def category(row):
-    if row.startswith("bark_"):
+    if row.startswith("bark_") or row.startswith("hero_chest_"):  # у сундука - про себя
         return "Thought"
+    if row.startswith("hero_"):
+        return "Hero"
     return "Shout" if row.startswith("shout_") else "Dialogue"
 
 
@@ -87,8 +111,10 @@ def process_wav(source, target, boost):
     with wave.open(source) as f:
         params = f.getparams()
         samples = array.array("h", f.readframes(f.getnframes()))
-    if params.sampwidth != 2 or params.nchannels != 1:
-        raise RuntimeError("Нужен 16-битный моно звук: " + source)
+    if params.sampwidth != 2 or params.nchannels > 2:
+        raise RuntimeError("Нужен 16-битный звук, моно или стерео: " + source)
+    if params.nchannels == 2:  # случайный стерео-экспорт из Audacity сводим в моно
+        samples = array.array("h", ((l + r) // 2 for l, r in zip(samples[::2], samples[1::2])))
     rate = params.framerate
     signal = [v / 32768.0 for v in samples]
     before = measure(signal, rate)
@@ -101,6 +127,7 @@ def process_wav(source, target, boost):
     signal = [limit(v * gain, ceiling) for v in signal]
     with wave.open(target, "wb") as f:
         f.setparams(params)
+        f.setnchannels(1)
         f.writeframes(array.array("h", (int(v * 32767) for v in signal)).tobytes())
     return before, measure(signal, rate)
 
@@ -154,11 +181,15 @@ def process(row, sound):
 
 def build():
     os.makedirs(INBOX, exist_ok=True)
-    jobs = {}
+    files = {}
     for name in sorted(os.listdir(INBOX)):
         row, ext = os.path.splitext(name)
         if ext.lower() in (".wav", ".mp3"):
-            jobs[row] = import_file(os.path.join(INBOX, name), "VO_" + row)
+            files[row] = os.path.join(INBOX, name)
+    for row, source in SAME.items():
+        if source in files:
+            files[row] = files[source]
+    jobs = {row: import_file(path, "VO_" + row) for row, path in files.items()}
     if not jobs:
         unreal.log_warning("В %s нет файлов" % INBOX)
         return []
